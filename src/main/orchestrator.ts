@@ -103,6 +103,10 @@ export async function plan(input: PlanInput): Promise<Plan & { prompt: string }>
   const reasons: string[] = []
   const usable = input.accounts.filter(a => a.loggedIn)
   const pct = (a: AccountInfo): number => a.limit?.percent ?? 0
+  const name = (id: Account): string => {
+    const e = input.accounts.find(x => x.id === id)?.email
+    return e ? `${id} (${e})` : id
+  }
 
   // ── quem executa ──
   if (force.agent === 'opencode' || (usable.length === 0 && input.hasOpencode)) {
@@ -126,8 +130,8 @@ export async function plan(input: PlanInput): Promise<Plan & { prompt: string }>
         return { tier: 'padrao', agent: 'opencode', reasons, prompt: force.text }
       }
       const pref = usable.find(a => a.id === input.preferred)
-      if (account !== input.preferred && pref) reasons.push(`conta ${account} (${Math.round(pct(best))}%) tem mais folga que a ${input.preferred} (${Math.round(pct(pref))}%)`)
-      else reasons.push(`conta ${account} (${Math.round(pct(best))}% usado)`)
+      if (account !== input.preferred && pref) reasons.push(`conta ${name(account)} com ${Math.round(pct(best))}% tem mais folga que a ${name(input.preferred)} com ${Math.round(pct(pref))}%`)
+      else reasons.push(`conta ${name(account)}: ${Math.round(pct(best))}% usado`)
       if (pct(best) >= FULL) reasons.push('atenção: limite quase cheio, o cockpit troca de conta sozinho')
     }
   }

@@ -44,7 +44,10 @@ select:focus, input:focus, textarea:focus { border-color: var(--accent); }
 .acct.on { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .acct-id { width: 18px; text-align: center; font-weight: 650; color: var(--muted); }
 .acct.on .acct-id { color: var(--accent); }
-.bar { flex: 1; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.acct-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.acct-mail { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct:not(.on) .acct-mail { color: var(--muted); }
+.bar { width: 100%; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar i { display: block; height: 100%; }
 .pct { width: 34px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .foot { gap: 6px; }

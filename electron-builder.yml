@@ -1,0 +1,9 @@
+appId: dev.ebrandes.sclaude
+productName: sClaude
+directories: { output: dist }
+files: [out/**, package.json]
+extraResources: [{ from: resources/cockpit, to: cockpit }]
+asarUnpack: ["node_modules/@lydell/**"]
+win:
+  target: [dir]
+  signAndEditExecutable: false

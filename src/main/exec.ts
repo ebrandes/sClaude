@@ -30,7 +30,9 @@ const found = new Map<string, string | null>()
 export async function which(name: string): Promise<string | null> {
   if (found.has(name)) return found.get(name) ?? null
   const r = process.platform === 'win32' ? await run('where', [name]) : await run('/bin/sh', ['-lc', `command -v ${name}`])
-  const path = r.code === 0 ? (r.stdout.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? null) : null
+  const all = r.code === 0 ? r.stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean) : []
+  // no Windows o `where` lista também o script sem extensão do npm, que não executa: prefere .exe, depois .cmd
+  const path = process.platform === 'win32' ? (all.find(p => /\.exe$/i.test(p)) ?? all.find(p => /\.(cmd|bat)$/i.test(p)) ?? null) : (all[0] ?? null)
   found.set(name, path)
   return path
 }

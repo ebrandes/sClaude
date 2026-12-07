@@ -46,6 +46,7 @@ export interface LimitInfo {
 export interface AccountInfo {
   id: Account
   loggedIn: boolean
+  email?: string
   limit?: LimitInfo
 }
 

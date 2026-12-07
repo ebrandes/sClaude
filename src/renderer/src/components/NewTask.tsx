@@ -107,7 +107,7 @@ export function NewTask(props: { cwd: string; env: Environment | null; account: 
                   <select value={plan.account} onChange={e => patch({ account: e.target.value as Account })}>
                     {(['a', 'b'] as Account[]).map(a => (
                       <option key={a} value={a}>
-                        conta {a}
+                        {props.env?.accounts.find(x => x.id === a)?.email ?? `conta ${a}`}
                         {loggedIn(a) ? '' : ' (sem login)'}
                       </option>
                     ))}

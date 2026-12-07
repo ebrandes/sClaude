@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TermSpec, TermStatus } from '../../../shared/types'
 import { attach, focusTerm, refit, restartTerm, writeInput } from '../termhost'
-import { quotePath } from '../util'
+import { accountLabel, quotePath } from '../util'
 
 const LABEL: Record<TermStatus, string> = { idle: 'pronto', working: 'trabalhando', waiting: 'esperando você', done: 'terminou', exited: 'encerrado' }
 
@@ -12,7 +12,7 @@ export function Dot({ s }: { s: TermStatus | undefined }) {
 function badge(spec: TermSpec): string {
   if (spec.agent === 'opencode') return 'opencode'
   if (spec.agent === 'shell') return 'shell'
-  return [`conta ${spec.account ?? 'a'}`, spec.model, spec.effort].filter(Boolean).join(' · ')
+  return [accountLabel(spec.account), spec.model, spec.effort].filter(Boolean).join(' · ')
 }
 
 export function TermPane(props: {

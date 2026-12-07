@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account } from '../shared/types'
@@ -18,3 +18,12 @@ export const claudeConfigDir = (a: Account): string => (a === 'a' ? join(homedir
 /** O plugin cockpit embutido (router, compactação, advisor, limites). */
 export const cockpitDir = (): string =>
   app.isPackaged ? join(process.resourcesPath, 'cockpit') : join(app.getAppPath(), 'resources', 'cockpit')
+
+/** Registro simples para diagnosticar no computador do usuário (~/.sclaude/sclaude.log). */
+export function log(line: string): void {
+  try {
+    appendFileSync(join(SC_HOME, 'sclaude.log'), `${new Date().toISOString()} ${line}\n`)
+  } catch {
+    /* sem disco: segue */
+  }
+}

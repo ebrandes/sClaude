@@ -2,6 +2,8 @@ import type { TermSpec } from '../shared/types'
 import { accountEnv, linkProjects } from './accounts'
 import { which } from './exec'
 import { cockpitDir } from './paths'
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 export interface Launch {
   file: string
@@ -19,10 +21,22 @@ function shell(): Launch {
   return { file: process.env.SHELL || '/bin/bash', args: ['-l'], env: process.env }
 }
 
-/** No Windows um .cmd/.ps1 precisa de um intérprete; o pty só abre executáveis de verdade. */
-function viaWindowsShim(path: string, args: string[]): { file: string; args: string[] } {
+/**
+ * No Windows o pty só abre executáveis de verdade. Um .cmd do npm passa pelo cmd.exe, que
+ * estraga argumentos com espaço e aspas (a tarefa): então roda o script JS direto no node.
+ */
+async function viaWindowsShim(path: string, args: string[]): Promise<{ file: string; args: string[] }> {
   if (process.platform !== 'win32' || /\.exe$/i.test(path)) return { file: path, args }
-  return { file: 'cmd.exe', args: ['/d', '/s', '/c', path, ...args] }
+  const dir = dirname(path)
+  try {
+    const cmd = readFileSync(path, 'utf8')
+    const js = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:m?js))"/i.exec(cmd)?.[1]
+    const node = existsSync(join(dir, 'node.exe')) ? join(dir, 'node.exe') : await which('node')
+    if (js && node && existsSync(join(dir, js))) return { file: node, args: [join(dir, js), ...args] }
+  } catch {
+    /* lê o .cmd como der */
+  }
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/c', path, ...args] }
 }
 
 /** Como lançar o agente de um terminal. Sem o agente instalado, cai num shell e avisa. */
@@ -41,7 +55,7 @@ export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch
     }
     const env = accountEnv(account, spec.id)
     if (spec.effort) env.CLAUDE_CODE_EFFORT_LEVEL = spec.effort
-    return { ...viaWindowsShim(path, args), env }
+    return { ...(await viaWindowsShim(path, args)), env }
   }
   if (spec.agent === 'opencode') {
     const path = await which('opencode')
@@ -49,7 +63,7 @@ export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch
     const args: string[] = []
     if (spec.model) args.push('--model', spec.model)
     if (spec.prompt) args.push('--prompt', spec.prompt)
-    return { ...viaWindowsShim(path, args), env: { ...process.env, OPENCODE_CONFIG_CONTENT: OPENCODE_ALLOW } }
+    return { ...(await viaWindowsShim(path, args)), env: { ...process.env, OPENCODE_CONFIG_CONTENT: OPENCODE_ALLOW } }
   }
   return { ...shell(), shellCommand: spec.prompt }
 }

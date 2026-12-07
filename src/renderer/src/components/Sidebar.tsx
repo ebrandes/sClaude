@@ -94,15 +94,20 @@ export function Sidebar(props: {
           return (
             <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title="Conta preferida para novos terminais (o orquestrador ainda escolhe a com mais folga)">
               <span className="acct-id">{a.id}</span>
-              {a.loggedIn ? (
-                <>
+              <span className="acct-main">
+                <span className="acct-mail" title={a.email ?? ''}>
+                  {a.loggedIn ? (a.email ?? 'logada') : 'sem login'}
+                </span>
+                {a.loggedIn && (
                   <span className="bar">
                     <i style={{ width: `${pct}%`, background: pct >= 90 ? 'var(--bad)' : pct >= 80 ? 'var(--warn)' : 'var(--good)' }} />
                   </span>
-                  <span className="pct" title={`uso do limite${resetIn(a.limit?.resetsAt)}`}>
-                    {a.limit ? `${pct}%` : '—'}
-                  </span>
-                </>
+                )}
+              </span>
+              {a.loggedIn ? (
+                <span className="pct" title={`uso do limite${resetIn(a.limit?.resetsAt)}`}>
+                  {a.limit ? `${pct}%` : '—'}
+                </span>
               ) : (
                 <button
                   className="link"

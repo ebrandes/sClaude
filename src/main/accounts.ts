@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account, AccountInfo, LimitInfo } from '../shared/types'
 import { run, which } from './exec'
@@ -38,7 +39,22 @@ export async function isLoggedIn(a: Account): Promise<boolean> {
   const claude = await which('claude')
   if (!claude) return false
   const r = await run(claude, ['auth', 'status'], { env: accountEnv(a), timeoutMs: 15_000 })
-  return r.code === 0
+  if (r.code !== 0) return false
+  try {
+    return (JSON.parse(r.stdout) as { loggedIn?: boolean }).loggedIn !== false
+  } catch {
+    return !/not logged in|não/i.test(r.stdout)
+  }
+}
+
+/** E-mail da conta, do arquivo de configuração que o Claude grava no login. */
+export function accountEmail(a: Account): string | undefined {
+  const file = a === 'a' ? join(homedir(), '.claude.json') : join(claudeConfigDir(a), '.claude.json')
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as { oauthAccount?: { emailAddress?: string } }).oauthAccount?.emailAddress
+  } catch {
+    return undefined
+  }
 }
 
 /** Último uso que o cockpit gravou para a conta (o pior limite: 5h ou semana). */
@@ -54,5 +70,5 @@ export function readLimit(a: Account): LimitInfo | undefined {
 }
 
 export async function accountsInfo(): Promise<AccountInfo[]> {
-  return Promise.all(ACCOUNTS.map(async id => ({ id, loggedIn: await isLoggedIn(id), limit: readLimit(id) })))
+  return Promise.all(ACCOUNTS.map(async id => ({ id, loggedIn: await isLoggedIn(id), email: accountEmail(id), limit: readLimit(id) })))
 }

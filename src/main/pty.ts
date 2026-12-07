@@ -3,7 +3,7 @@ import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TermEvent, TermSpec, TermStatus } from '../shared/types'
 import { launchFor } from './agents'
-import { SC_HOME } from './paths'
+import { SC_HOME, log } from './paths'
 
 interface Live {
   spec: TermSpec
@@ -43,7 +43,16 @@ export class Terms {
     if (restore && !resume && spec.agent === 'claude' && spec.sessionId) resume = spec.sessionId
     const started = Date.now()
     const l = await launchFor(spec, resume)
-    const proc = pty.spawn(l.file, l.args, { name: 'xterm-256color', cols, rows, cwd, env: { ...l.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string> })
+    log(`abrir ${spec.id} ${spec.agent}: ${l.file} ${JSON.stringify(l.args)} em ${cwd}`)
+    let proc: pty.IPty
+    try {
+      proc = pty.spawn(l.file, l.args, { name: 'xterm-256color', cols, rows, cwd, env: { ...l.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string> })
+    } catch (err) {
+      log(`falhou ${spec.id}: ${String(err)}`)
+      this.emit({ id: spec.id, data: `\r\n\x1b[31mNão consegui abrir ${l.file}:\r\n${String(err)}\x1b[0m\r\n` })
+      this.emit({ id: spec.id, status: 'exited' })
+      return
+    }
     const live: Live = { spec, cwd, cols, rows, proc, status: 'idle', lastOut: 0, busySince: 0, buf: '' }
     this.live.set(spec.id, live)
     if (l.shellCommand) setTimeout(() => proc.write(`${l.shellCommand}\r`), 400)
@@ -63,7 +72,12 @@ export class Terms {
         this.emit({ id: spec.id, data })
       }, 16)
     })
+    // nada na tela em 15 s: mostra o comando, para dar para entender o que travou
+    setTimeout(() => {
+      if (this.live.get(spec.id) === live && live.lastOut === 0) this.emit({ id: spec.id, data: `\x1b[2m(sem resposta ainda de ${l.file}; log em ~/.sclaude/sclaude.log)\x1b[0m\r\n` })
+    }, 15_000)
     proc.onExit(({ exitCode }) => {
+      log(`saiu ${spec.id}: ${exitCode}`)
       if (this.live.get(spec.id) !== live) return
       if (resume && exitCode !== 0 && Date.now() - started < 6000) {
         this.emit({ id: spec.id, data: '\r\n\x1b[2msem conversa para continuar: abrindo uma nova\x1b[0m\r\n' })

@@ -6,7 +6,7 @@ import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setTermTheme, useStatuses, writeInput } from './termhost'
-import { applyTheme, basename, newId, quotePath } from './util'
+import { accountNames, applyTheme, basename, newId, quotePath } from './util'
 
 const isMac = window.sc.platform === 'darwin'
 /** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
@@ -32,7 +32,11 @@ export function App() {
       for (const p of s.projects) for (const t of p.terms) restored.current.add(t.id)
       setState(s)
     })
-    const refresh = (): void => void window.sc.env().then(setEnv)
+    const refresh = (): void =>
+      void window.sc.env().then(e => {
+        for (const a of e.accounts) if (a.email) accountNames[a.id] = a.email.split('@')[0]
+        setEnv(e)
+      })
     refresh()
     const iv = setInterval(refresh, 30_000)
     const offSkills = window.sc.onSkills(skills => setEnv(e => (e ? { ...e, skills } : e)))

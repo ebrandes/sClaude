@@ -26,3 +26,11 @@ export function xtermTheme(t: Theme): Record<string, string> {
     brightBlue: bBlue, brightMagenta: bMagenta, brightCyan: bCyan, brightWhite: bWhite
   }
 }
+
+/** Nome de cada conta para mostrar (e-mail sem domínio); o App preenche quando lê o ambiente. */
+export const accountNames: Partial<Record<string, string>> = {}
+export const accountLabel = (a: string | undefined): string => {
+  const id = a ?? 'a'
+  const n = accountNames[id]
+  return n ? `${id} · ${n}` : `conta ${id}`
+}
