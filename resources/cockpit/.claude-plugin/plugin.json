@@ -1,0 +1,1 @@
+{ "name": "cockpit", "version": "0.1.0", "description": "Painel lateral clean: modelo, esforço, contexto, custo, limites, subagentes, router e temas", "types": "./types/index.d.ts" }

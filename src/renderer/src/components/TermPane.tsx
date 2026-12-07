@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from 'react'
+import type { TermSpec, TermStatus } from '../../../shared/types'
+import { attach, focusTerm, refit, restartTerm, writeInput } from '../termhost'
+import { quotePath } from '../util'
+
+const LABEL: Record<TermStatus, string> = { idle: 'pronto', working: 'trabalhando', waiting: 'esperando você', done: 'terminou', exited: 'encerrado' }
+
+export function Dot({ s }: { s: TermStatus | undefined }) {
+  return <span className={`dot dot-${s ?? 'idle'}`} title={LABEL[s ?? 'idle']} />
+}
+
+function badge(spec: TermSpec): string {
+  if (spec.agent === 'opencode') return 'opencode'
+  if (spec.agent === 'shell') return 'shell'
+  return [`conta ${spec.account ?? 'a'}`, spec.model, spec.effort].filter(Boolean).join(' · ')
+}
+
+export function TermPane(props: {
+  spec: TermSpec
+  cwd: string
+  restore: boolean
+  status: TermStatus | undefined
+  active: boolean
+  visible: boolean
+  maximized: boolean
+  onFocus: () => void
+  onClose: () => void
+  onToggleMax: () => void
+  onImage: (dataUrl: string) => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [drag, setDrag] = useState(false)
+  const { spec } = props
+
+  useEffect(() => {
+    if (!props.visible || !box.current) return
+    attach(spec, props.cwd, box.current, props.restore)
+    const ro = new ResizeObserver(() => refit(spec.id))
+    ro.observe(box.current)
+    return () => ro.disconnect()
+    // o spec muda de conta na troca automática: o host continua o mesmo
+  }, [props.visible, spec.id])
+
+  useEffect(() => {
+    if (props.active && props.visible) focusTerm(spec.id)
+  }, [props.active, props.visible])
+
+  // Colar imagem: abre o anotador em vez de mandar o binário para o terminal
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const onPaste = (e: ClipboardEvent): void => {
+      const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
+      const file = item?.getAsFile()
+      if (!file) return
+      e.preventDefault()
+      e.stopPropagation()
+      const r = new FileReader()
+      r.onload = () => props.onImage(String(r.result))
+      r.readAsDataURL(file)
+    }
+    el.addEventListener('paste', onPaste, true)
+    return () => el.removeEventListener('paste', onPaste, true)
+  }, [props.onImage])
+
+  const onDrop = (e: React.DragEvent): void => {
+    e.preventDefault()
+    setDrag(false)
+    const files = [...e.dataTransfer.files]
+    const one = files[0]
+    if (files.length === 1 && one && one.type.startsWith('image/')) {
+      const r = new FileReader()
+      r.onload = () => props.onImage(String(r.result))
+      r.readAsDataURL(one)
+      return
+    }
+    const paths = files.map(f => window.sc.pathOf(f)).filter(Boolean)
+    if (paths.length) writeInput(spec.id, paths.map(p => (spec.agent === 'claude' ? `@${quotePath(p)}` : quotePath(p))).join(' ') + ' ')
+  }
+
+  return (
+    <div
+      className={`pane ${props.active ? 'active' : ''} ${drag ? 'drag' : ''}`}
+      style={{ display: props.visible ? undefined : 'none' }}
+      onMouseDown={props.onFocus}
+      onDragOver={e => {
+        e.preventDefault()
+        setDrag(true)
+      }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={onDrop}
+    >
+      <div className="pane-head" onDoubleClick={props.onToggleMax}>
+        <Dot s={props.status} />
+        <span className="pane-title">{spec.title}</span>
+        <span className="pane-badge" title={spec.why?.join('\n')}>
+          {badge(spec)}
+        </span>
+        <span className="grow" />
+        <button title="Reiniciar" onClick={() => restartTerm(spec)}>
+          ↻
+        </button>
+        <button title={props.maximized ? 'Voltar à grade' : 'Maximizar'} onClick={props.onToggleMax}>
+          {props.maximized ? '▣' : '□'}
+        </button>
+        <button title="Fechar" onClick={props.onClose}>
+          ×
+        </button>
+      </div>
+      <div className="pane-body" ref={box} />
+    </div>
+  )
+}

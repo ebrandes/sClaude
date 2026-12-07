@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anotador de prints</title>
+<meta name="claude:search" content="Ferramenta para colar um print com Ctrl+V e marcar por cima com setas, retângulos, textos, caneta e marca-texto. Visual escuro de terminal, barra de ferramentas compacta com atalhos de teclado, desfazer e refazer. Copia a imagem anotada para colar de volta no chat ou no terminal. Também chamado de editor de screenshot ou marcador de imagem.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quieto, ferramenta de trabalho, como o próprio terminal
+   IDEA: um print pregado na bancada, com caneta vermelha por cima
+   PICTURE: a própria tela de desenho, ocupando quase tudo
+   COLOUR and TYPE: grafite #1e2128, tinta coral #ff6b57, mono JetBrains
+   LAYOUT: barra fina no topo, tela embaixo, dicas no rodapé */
+:root{color-scheme:light dark;--bg:light-dark(#eceef1,#1b1e24);--panel:light-dark(#ffffff,#252932);--ink:light-dark(#1b1e24,#d7dce2);--mute:light-dark(#5b6470,#8b949e);--line:light-dark(#d4d8de,#353b46);--acc:#ff6b57}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;display:flex;flex-direction:column;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+.grp{display:flex;gap:4px;align-items:center;padding-right:8px;margin-right:4px;border-right:1px solid var(--line)}
+.grp:last-child{border:0}
+button{font:inherit;color:var(--ink);background:transparent;border:1px solid transparent;border-radius:7px;min-height:36px;min-width:36px;padding:0 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button:hover{background:color-mix(in srgb,var(--ink) 8%,transparent)}
+button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+button svg{width:18px;height:18px;flex:none}
+kbd{font-size:11px;color:var(--mute)}
+.sw{width:22px;height:22px;min-width:22px;min-height:22px;padding:0;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line)}
+.sw[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+select{font:inherit;font-size:16px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:7px;height:36px;padding:0 6px}
+.cta{background:var(--acc);color:#fff;font-weight:600}
+.cta:hover{background:color-mix(in srgb,var(--acc) 85%,#000)}
+.stage{flex:1;position:relative;overflow:auto;display:grid;place-items:center;padding:20px}
+canvas{max-width:100%;max-height:100%;box-shadow:0 10px 40px rgba(0,0,0,.35);border-radius:4px;cursor:crosshair;touch-action:none;background:#fff}
+.empty{position:absolute;inset:20px;border:2px dashed var(--line);border-radius:14px;display:grid;place-items:center;text-align:center;color:var(--mute);padding:20px}
+.empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+.empty.drag{border-color:var(--acc);color:var(--acc)}
+.foot{padding:6px 12px;color:var(--mute);font-size:12px;border-top:1px solid var(--line);background:var(--panel);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#msg{color:var(--acc)}
+#txt{position:absolute;font:600 22px "JetBrains Mono",monospace;background:rgba(0,0,0,.6);color:#fff;border:1px dashed var(--acc);padding:2px 6px;outline:0;min-width:120px;display:none}
+#out{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);place-items:center;padding:20px;z-index:5}
+#out .card{background:var(--panel);padding:16px;border-radius:12px;max-width:min(900px,100%);max-height:100%;overflow:auto}
+#out img{max-width:100%;display:block;margin:10px 0}
+@media(max-width:600px){kbd{display:none}.grp{border:0}}
+</style>
+</head>
+<body>
+<div class="bar" role="toolbar" aria-label="Ferramentas">
+  <div class="grp" id="tools"></div>
+  <div class="grp" id="colors"></div>
+  <div class="grp">
+    <select id="size" aria-label="Espessura"><option value="3">fino</option><option value="5" selected>médio</option><option value="9">grosso</option></select>
+  </div>
+  <div class="grp">
+    <button id="undo" title="Desfazer (Ctrl+Z)">↶</button>
+    <button id="redo" title="Refazer (Ctrl+Y)">↷</button>
+    <button id="clear" title="Limpar marcações">limpar</button>
+    <button id="open" title="Abrir arquivo">abrir…</button>
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+  <div class="grp"><button id="save" title="Salvar PNG em Downloads (Ctrl+S)">salvar PNG</button><button class="cta" id="copy" title="Copiar imagem (Ctrl+C)">copiar imagem</button></div>
+</div>
+<div class="stage" id="stage">
+  <div class="empty" id="empty"><div><b>Cole um print aqui (Ctrl+V)</b>ou arraste um arquivo · ou clique em “abrir…”</div></div>
+  <canvas id="cv" width="10" height="10" hidden></canvas>
+  <input id="txt" aria-label="Texto da anotação">
+</div>
+<div class="foot"><span><kbd>A</kbd> seta · <kbd>R</kbd> caixa · <kbd>T</kbd> texto · <kbd>P</kbd> caneta · <kbd>H</kbd> marca-texto · <kbd>N</kbd> número · Shift = reto</span><span id="msg"></span></div>
+<div id="out"><div class="card"><div>O navegador não deixou copiar direto. Clique com o botão direito na imagem → <b>Copiar imagem</b>.</div><img id="outimg" alt="Imagem anotada"><button id="closeout">fechar</button></div></div>
+<script>
+{
+const $=id=>document.getElementById(id)
+const cv=$('cv'),cx=cv.getContext('2d'),txt=$('txt'),msg=$('msg')
+const TOOLS=[['arrow','A','seta','<path d="M4 20 20 4M20 4h-8M20 4v8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'],['rect','R','caixa','<rect x="4" y="6" width="16" height="12" rx="2" stroke="currentColor" stroke-width="2" fill="none"/>'],['text','T','texto','<path d="M5 6h14M12 6v13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'],['pen','P','caneta','<path d="M4 18c4-1 5-8 9-9s4 5 7 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>'],['hl','H','marca-texto','<rect x="3" y="9" width="18" height="7" fill="currentColor" opacity=".45"/>'],['num','N','número','<circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2" fill="none"/><text x="12" y="16" font-size="10" text-anchor="middle" fill="currentColor">1</text>']]
+const COLORS=['#ff3b30','#ff9f0a','#ffd60a','#30d158','#0a84ff','#bf5af2','#ffffff','#111111']
+let tool='arrow',color=COLORS[0],img=null,items=[],redo=[],cur=null,scale=1
+$('tools').innerHTML=TOOLS.map(([id,k,n,ic])=>`<button data-t="${id}" title="${n} (${k})" aria-pressed="${id===tool}"><svg viewBox="0 0 24 24">${ic}</svg><kbd>${k}</kbd></button>`).join('')
+$('colors').innerHTML=COLORS.map(c=>`<button class="sw" data-c="${c}" style="background:${c}" aria-label="cor ${c}" aria-pressed="${c===color}"></button>`).join('')
+const setTool=t=>{tool=t;document.querySelectorAll('[data-t]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===t))}
+const setColor=c=>{color=c;document.querySelectorAll('[data-c]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.c===c))}
+$('tools').onclick=e=>{const b=e.target.closest('[data-t]');if(b)setTool(b.dataset.t)}
+$('colors').onclick=e=>{const b=e.target.closest('[data-c]');if(b)setColor(b.dataset.c)}
+const say=t=>{msg.textContent=t;clearTimeout(say.t);say.t=setTimeout(()=>msg.textContent='',2600)}
+const lw=()=>+$('size').value*scale
+
+function load(blob){
+  const i=new Image();i.onload=()=>{img=i;items=[];redo=[];cv.width=i.naturalWidth;cv.height=i.naturalHeight;scale=Math.max(1,Math.min(i.naturalWidth,i.naturalHeight)/700);cv.hidden=false;$('empty').hidden=true;draw();say('imagem carregada')};i.src=URL.createObjectURL(blob)
+}
+function arrow(a,b,c,w){
+  const ang=Math.atan2(b.y-a.y,b.x-a.x),h=Math.max(14,w*4)
+  cx.strokeStyle=cx.fillStyle=c;cx.lineWidth=w;cx.lineCap='round'
+  cx.beginPath();cx.moveTo(a.x,a.y);cx.lineTo(b.x-Math.cos(ang)*h*.6,b.y-Math.sin(ang)*h*.6);cx.stroke()
+  cx.beginPath();cx.moveTo(b.x,b.y);cx.lineTo(b.x-h*Math.cos(ang-.45),b.y-h*Math.sin(ang-.45));cx.lineTo(b.x-h*Math.cos(ang+.45),b.y-h*Math.sin(ang+.45));cx.closePath();cx.fill()
+}
+function paint(it){
+  cx.save();cx.shadowColor='rgba(0,0,0,.35)';cx.shadowBlur=it.t==='hl'?0:3*scale
+  if(it.t==='arrow')arrow(it.a,it.b,it.c,it.w)
+  else if(it.t==='rect'){cx.strokeStyle=it.c;cx.lineWidth=it.w;cx.lineJoin='round';cx.strokeRect(it.a.x,it.a.y,it.b.x-it.a.x,it.b.y-it.a.y)}
+  else if(it.t==='pen'||it.t==='hl'){cx.strokeStyle=it.c;cx.lineWidth=it.t==='hl'?it.w*4:it.w;cx.globalAlpha=it.t==='hl'?.38:1;cx.lineCap=cx.lineJoin='round';cx.beginPath();it.p.forEach((q,i)=>i?cx.lineTo(q.x,q.y):cx.moveTo(q.x,q.y));cx.stroke()}
+  else if(it.t==='text'){const f=Math.round(it.w*4.4);cx.font=`600 ${f}px "JetBrains Mono",monospace`;const m=cx.measureText(it.s);cx.shadowBlur=0;cx.fillStyle='rgba(0,0,0,.62)';cx.fillRect(it.a.x-f*.3,it.a.y-f*.95,m.width+f*.6,f*1.3);cx.fillStyle=it.c;cx.fillText(it.s,it.a.x,it.a.y)}
+  else if(it.t==='num'){const r=it.w*3.2;cx.fillStyle=it.c;cx.beginPath();cx.arc(it.a.x,it.a.y,r,0,7);cx.fill();cx.shadowBlur=0;cx.fillStyle=['#ffffff','#ffd60a'].includes(it.c)?'#111':'#fff';cx.font=`700 ${Math.round(r*1.1)}px "JetBrains Mono",monospace`;cx.textAlign='center';cx.textBaseline='middle';cx.fillText(it.n,it.a.x,it.a.y+1)}
+  cx.restore()
+}
+function draw(){if(!img)return;cx.drawImage(img,0,0);items.forEach(paint);if(cur)paint(cur)}
+const pt=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height}}
+const straight=(a,b,e)=>{if(!e.shiftKey)return b;const dx=b.x-a.x,dy=b.y-a.y;if(tool==='rect'){const s=Math.max(Math.abs(dx),Math.abs(dy));return{x:a.x+Math.sign(dx)*s,y:a.y+Math.sign(dy)*s}}return Math.abs(dx)>Math.abs(dy)?{x:b.x,y:a.y}:{x:a.x,y:b.y}}
+const push=it=>{items.push(it);redo=[];draw()}
+
+cv.onpointerdown=e=>{
+  if(!img)return;commitText();const p=pt(e)
+  if(tool==='text'){startText(e,p);return}
+  if(tool==='num'){push({t:'num',a:p,c:color,w:lw(),n:items.filter(i=>i.t==='num').length+1});return}
+  cv.setPointerCapture(e.pointerId)
+  cur=tool==='pen'||tool==='hl'?{t:tool,p:[p],c:color,w:lw()}:{t:tool,a:p,b:p,c:color,w:lw()}
+}
+cv.onpointermove=e=>{if(!cur)return;const p=pt(e);if(cur.p)cur.p.push(e.shiftKey&&cur.p.length?straight(cur.p[0],p,e):p);else cur.b=straight(cur.a,p,e);draw()}
+cv.onpointerup=()=>{if(!cur)return;const c=cur;cur=null;const big=c.p?c.p.length>1:Math.hypot(c.b.x-c.a.x,c.b.y-c.a.y)>4;if(big)push(c);else draw()}
+
+let textAt=null
+function startText(e,p){
+  const s=$('stage').getBoundingClientRect();textAt=p
+  txt.style.left=(e.clientX-s.left+$('stage').scrollLeft)+'px';txt.style.top=(e.clientY-s.top+$('stage').scrollTop-18)+'px'
+  txt.style.color=color;txt.value='';txt.style.display='block';setTimeout(()=>txt.focus(),0)
+}
+function commitText(){if(txt.style.display!=='block')return;const s=txt.value.trim();txt.style.display='none';if(s&&textAt)push({t:'text',a:textAt,s,c:color,w:lw()});textAt=null}
+txt.onkeydown=e=>{if(e.key==='Enter'){commitText();e.preventDefault()}if(e.key==='Escape'){txt.style.display='none';textAt=null}e.stopPropagation()}
+txt.onblur=commitText
+
+function undo(){if(items.length){redo.push(items.pop());draw()}}
+function redoF(){if(redo.length){items.push(redo.pop());draw()}}
+$('undo').onclick=undo;$('redo').onclick=redoF
+$('clear').onclick=()=>{if(items.length){redo=[];items=[];draw();say('marcações limpas')}}
+$('open').onclick=()=>$('file').click()
+$('file').onchange=e=>{const f=e.target.files[0];if(f)load(f)}
+
+function save(){
+  if(!img){say('cole uma imagem primeiro');return}
+  commitText()
+  cv.toBlob(b=>{const a=document.createElement('a');const n='anotado-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.png';a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();a.remove();say('salvo: '+n+' (Downloads) → no Claude use /anotada')},'image/png')
+}
+async function copy(){
+  if(!img){say('cole uma imagem primeiro');return}
+  commitText()
+  try{
+    // Promise dentro do ClipboardItem: funciona no Safari e no Chrome
+    const blobP=new Promise((res,rej)=>cv.toBlob(b=>b?res(b):rej(new Error('sem imagem')),'image/png'))
+    await navigator.clipboard.write([new ClipboardItem({'image/png':blobP})])
+    say('copiado ✓ no Claude Code: Ctrl+V (ou salve o PNG e use /anotada)')
+  }catch{
+    save()   // o navegador não deixou copiar: salva o arquivo em vez disso
+  }
+}
+$('save').onclick=save
+$('copy').onclick=copy
+$('closeout').onclick=()=>$('out').style.display='none'
+
+document.addEventListener('paste',e=>{const f=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith('image/'));if(f){load(f.getAsFile());e.preventDefault()}else say('a área de transferência não tem imagem')})
+const st=$('stage'),em=$('empty')
+st.ondragover=e=>{e.preventDefault();em.classList.add('drag')}
+st.ondragleave=()=>em.classList.remove('drag')
+st.ondrop=e=>{e.preventDefault();em.classList.remove('drag');const f=[...e.dataTransfer.files].find(f=>f.type.startsWith('image/'));if(f)load(f)}
+em.onclick=()=>$('file').click()
+document.addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return
+  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey
+  if(mod&&k==='z'){e.preventDefault();e.shiftKey?redoF():undo();return}
+  if(mod&&k==='y'){e.preventDefault();redoF();return}
+  if(mod&&k==='c'){e.preventDefault();copy();return}
+  if(mod&&k==='s'){e.preventDefault();save();return}
+  if(mod)return
+  const t=TOOLS.find(x=>x[1].toLowerCase()===k);if(t)setTool(t[0])
+  if(k>='1'&&k<='8')setColor(COLORS[+k-1])
+})
+}
+</script>
+</body>
+</html>

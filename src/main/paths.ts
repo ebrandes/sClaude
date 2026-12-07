@@ -1,0 +1,20 @@
+import { app } from 'electron'
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { Account } from '../shared/types'
+
+/** Tudo que o sClaude guarda fica aqui (estado, imagens, limites, skills baixadas). */
+export const SC_HOME = join(homedir(), '.sclaude')
+mkdirSync(SC_HOME, { recursive: true })
+
+export const IMAGES_DIR = join(SC_HOME, 'images')
+mkdirSync(IMAGES_DIR, { recursive: true })
+export const STATE_FILE = join(SC_HOME, 'state.json')
+
+/** Pasta de login de cada conta do Claude: a = a de sempre, b = ~/.claude-b. */
+export const claudeConfigDir = (a: Account): string => (a === 'a' ? join(homedir(), '.claude') : join(homedir(), `.claude-${a}`))
+
+/** O plugin cockpit embutido (router, compactação, advisor, limites). */
+export const cockpitDir = (): string =>
+  app.isPackaged ? join(process.resourcesPath, 'cockpit') : join(app.getAppPath(), 'resources', 'cockpit')

@@ -1,0 +1,275 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Account, AppState, Environment, Project, TermSpec } from '../../shared/types'
+import { themeByName } from '../../shared/themes'
+import { Annotator } from './components/Annotator'
+import { NewTask } from './components/NewTask'
+import { Sidebar } from './components/Sidebar'
+import { TermPane } from './components/TermPane'
+import { disposeTerm, focusTerm, setTermTheme, useStatuses, writeInput } from './termhost'
+import { applyTheme, basename, newId, quotePath } from './util'
+
+const isMac = window.sc.platform === 'darwin'
+/** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
+const isMod = (e: KeyboardEvent): boolean => (isMac ? e.metaKey : e.ctrlKey && e.shiftKey)
+
+function cols(n: number): number {
+  return n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4
+}
+
+export function App() {
+  const [state, setState] = useState<AppState | null>(null)
+  const [env, setEnv] = useState<Environment | null>(null)
+  const [activeTerm, setActiveTerm] = useState<string | null>(null)
+  const [maxed, setMaxed] = useState<string | null>(null)
+  const [newTask, setNewTask] = useState(false)
+  const [annot, setAnnot] = useState<{ termId: string; src: string } | null>(null)
+  const restored = useRef(new Set<string>())
+  const statuses = useStatuses()
+
+  // ── carga inicial ──
+  useEffect(() => {
+    void window.sc.loadState().then(s => {
+      for (const p of s.projects) for (const t of p.terms) restored.current.add(t.id)
+      setState(s)
+    })
+    const refresh = (): void => void window.sc.env().then(setEnv)
+    refresh()
+    const iv = setInterval(refresh, 30_000)
+    const offSkills = window.sc.onSkills(skills => setEnv(e => (e ? { ...e, skills } : e)))
+    return () => {
+      clearInterval(iv)
+      offSkills()
+    }
+  }, [])
+
+  const update = useCallback((fn: (s: AppState) => AppState) => {
+    setState(s => {
+      if (!s) return s
+      const n = fn(s)
+      window.sc.saveState(n)
+      return n
+    })
+  }, [])
+
+  // troca automática de conta (limite cheio): o terminal já reabriu na outra
+  useEffect(
+    () =>
+      window.sc.onSwitched(({ id, account }) =>
+        update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id ? { ...t, account } : t)) })) }))
+      ),
+    [update]
+  )
+
+  useEffect(
+    () =>
+      window.sc.onFocus(id => {
+        const p = state?.projects.find(x => x.terms.some(t => t.id === id))
+        if (p) update(s => ({ ...s, activeProject: p.id }))
+        setActiveTerm(id)
+      }),
+    [state, update]
+  )
+
+  const theme = useMemo(() => themeByName(state?.theme ?? 'noite'), [state?.theme])
+  useEffect(() => {
+    applyTheme(theme)
+    setTermTheme(theme)
+  }, [theme])
+
+  const project: Project | undefined = state?.projects.find(p => p.id === state.activeProject)
+
+  const addProject = async (): Promise<void> => {
+    const path = await window.sc.pickFolder()
+    if (!path) return
+    update(s => {
+      const found = s.projects.find(p => p.path === path)
+      if (found) return { ...s, activeProject: found.id }
+      const p: Project = { id: newId(), name: basename(path), path, terms: [] }
+      return { ...s, projects: [...s.projects, p], activeProject: p.id }
+    })
+    setNewTask(true)
+  }
+
+  const openTerm = (spec: TermSpec, projectId = state?.activeProject): void => {
+    if (!projectId) return
+    update(s => ({ ...s, activeProject: projectId, projects: s.projects.map(p => (p.id === projectId ? { ...p, terms: [...p.terms, spec] } : p)) }))
+    setActiveTerm(spec.id)
+    setMaxed(null)
+    setNewTask(false)
+  }
+
+  const closeTerm = (id: string): void => {
+    disposeTerm(id)
+    update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => t.id !== id) })) }))
+    if (maxed === id) setMaxed(null)
+    if (activeTerm === id) setActiveTerm(null)
+  }
+
+  const removeProject = (id: string): void => {
+    const p = state?.projects.find(x => x.id === id)
+    if (p?.terms.length && !confirm(`Fechar os ${p.terms.length} terminais de ${p.name}?`)) return
+    p?.terms.forEach(t => disposeTerm(t.id))
+    update(s => {
+      const projects = s.projects.filter(x => x.id !== id)
+      return { ...s, projects, activeProject: s.activeProject === id ? projects[0]?.id : s.activeProject }
+    })
+  }
+
+  const login = (what: Account | 'opencode'): void => {
+    if (!state?.activeProject) {
+      alert('Abra uma pasta primeiro.')
+      return
+    }
+    if (what === 'opencode') openTerm({ id: newId(), title: 'login opencode', agent: 'shell', prompt: 'opencode auth login' })
+    else openTerm({ id: newId(), title: `login conta ${what}`, agent: 'claude', account: what, sessionId: crypto.randomUUID(), why: ['o Claude pede o login na primeira vez; depois use /login para trocar'] })
+  }
+
+  // ── atalhos ──
+  useEffect(() => {
+    const k = (e: KeyboardEvent): void => {
+      if (!isMod(e)) return
+      const key = e.key.toLowerCase()
+      const terms = project?.terms ?? []
+      if (key === 't') {
+        e.preventDefault()
+        if (project) setNewTask(true)
+        else void addProject()
+      } else if (key === 'o') {
+        e.preventDefault()
+        void addProject()
+      } else if (key === 'w' && activeTerm) {
+        e.preventDefault()
+        closeTerm(activeTerm)
+      } else if (key === 'enter' && activeTerm) {
+        e.preventDefault()
+        setMaxed(m => (m ? null : activeTerm))
+      } else if (/^[1-9]$/.test(e.key)) {
+        const t = terms[Number(e.key) - 1]
+        if (t) {
+          e.preventDefault()
+          setActiveTerm(t.id)
+          if (maxed) setMaxed(t.id)
+        }
+      } else if (key === '[' || key === ']') {
+        const list = state?.projects ?? []
+        const i = list.findIndex(p => p.id === state?.activeProject)
+        const next = list[(i + (key === ']' ? 1 : list.length - 1)) % Math.max(1, list.length)]
+        if (next) {
+          e.preventDefault()
+          update(s => ({ ...s, activeProject: next.id }))
+        }
+      }
+    }
+    window.addEventListener('keydown', k, true)
+    return () => window.removeEventListener('keydown', k, true)
+  })
+
+  const sendImage = async (png: string, note: string): Promise<void> => {
+    if (!annot) return
+    const path = await window.sc.saveImage(png)
+    const spec = state?.projects.flatMap(p => p.terms).find(t => t.id === annot.termId)
+    const ref = spec?.agent === 'claude' ? `@${quotePath(path)}` : quotePath(path)
+    writeInput(annot.termId, `${ref} ${note ? `${note} ` : ''}`)
+    setAnnot(null)
+  }
+
+  if (!state) return null
+
+  const visibleTerms = (p: Project): TermSpec[] => (maxed && p.terms.some(t => t.id === maxed) ? p.terms.filter(t => t.id === maxed) : p.terms)
+  const act = activeTerm ? state.projects.flatMap(p => p.terms).find(t => t.id === activeTerm) : undefined
+
+  return (
+    <div className="app">
+      <Sidebar
+        state={state}
+        env={env}
+        activeTerm={activeTerm}
+        onSelectProject={id => update(s => ({ ...s, activeProject: id }))}
+        onAddProject={() => void addProject()}
+        onRemoveProject={removeProject}
+        onSelectTerm={(pid, tid) => {
+          update(s => ({ ...s, activeProject: pid }))
+          setActiveTerm(tid)
+          if (maxed) setMaxed(tid)
+          focusTerm(tid)
+        }}
+        onTheme={name => update(s => ({ ...s, theme: name }))}
+        onPreferred={a => update(s => ({ ...s, account: a }))}
+        onLogin={login}
+        onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
+      />
+      <main className="main">
+        <div className="toolbar">
+          <span className="crumb">{project ? project.path : 'nenhuma pasta aberta'}</span>
+          <span className="grow" />
+          {project && (
+            <>
+              <button onClick={() => openTerm({ id: newId(), title: 'shell', agent: 'shell' })} title="Shell">
+                shell
+              </button>
+              <button className="primary" onClick={() => setNewTask(true)} title={`Nova tarefa (${isMac ? '⌘T' : 'Ctrl+Shift+T'})`}>
+                + nova tarefa
+              </button>
+            </>
+          )}
+        </div>
+        <div className="grids">
+          {state.projects.map(p => {
+            const vis = visibleTerms(p)
+            const shown = p.id === state.activeProject
+            return (
+              <div key={p.id} className="grid" style={{ display: shown ? 'grid' : 'none', gridTemplateColumns: `repeat(${cols(vis.length)}, minmax(0, 1fr))` }}>
+                {p.terms.map(t => (
+                  <TermPane
+                    key={t.id}
+                    spec={t}
+                    cwd={p.path}
+                    restore={restored.current.has(t.id)}
+                    status={statuses.get(t.id)}
+                    active={t.id === activeTerm}
+                    visible={shown && vis.includes(t)}
+                    maximized={maxed === t.id}
+                    onFocus={() => setActiveTerm(t.id)}
+                    onClose={() => closeTerm(t.id)}
+                    onToggleMax={() => setMaxed(m => (m === t.id ? null : t.id))}
+                    onImage={src => setAnnot({ termId: t.id, src })}
+                  />
+                ))}
+                {shown && p.terms.length === 0 && (
+                  <div className="blank">
+                    <p>{p.name}</p>
+                    <button className="primary" onClick={() => setNewTask(true)}>
+                      + nova tarefa
+                    </button>
+                    <span className="muted">{isMac ? '⌘T' : 'Ctrl+Shift+T'} · cole imagens direto no terminal · arraste arquivos</span>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {!project && (
+            <div className="blank">
+              <p>sClaude</p>
+              <button className="primary" onClick={() => void addProject()}>
+                abrir uma pasta
+              </button>
+              <span className="muted">Claude Code (2 contas) e OpenCode, com orquestrador, cockpit e skills sempre atualizadas</span>
+            </div>
+          )}
+        </div>
+        <div className="status">
+          {act ? (
+            <>
+              <span>{act.title}</span>
+              {act.why && <span className="muted">{act.why.join(' · ')}</span>}
+            </>
+          ) : (
+            <span className="muted">{isMac ? '⌘T nova tarefa · ⌘1-9 terminais · ⌘⏎ maximizar · ⌘[ ] pastas' : 'Ctrl+Shift+T nova tarefa · Ctrl+Shift+1-9 terminais · Ctrl+Shift+Enter maximizar'}</span>
+          )}
+        </div>
+      </main>
+      {newTask && project && <NewTask cwd={project.path} env={env} account={state.account} onOpen={s => openTerm(s)} onCancel={() => setNewTask(false)} />}
+      {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
+    </div>
+  )
+}
