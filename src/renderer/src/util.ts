@@ -10,7 +10,7 @@ export const quotePath = (p: string): string => (/\s/.test(p) ? `"${p}"` : p)
 export function applyTheme(t: Theme): void {
   const r = document.documentElement.style
   for (const k of ['bg', 'panel', 'line', 'text', 'muted', 'accent', 'accent2', 'good', 'warn', 'bad'] as const) r.setProperty(`--${k}`, t[k])
-  window.sc.setBg(t.bg)
+  window.sc.setBg(t.bg, t.muted)
 }
 
 export function xtermTheme(t: Theme): Record<string, string> {
@@ -18,7 +18,8 @@ export function xtermTheme(t: Theme): Record<string, string> {
   return {
     background: t.bg,
     foreground: t.text,
-    cursor: t.accent,
+    // o cursor real é o bloco que desliza (termhost); o do xterm fica invisível
+    cursor: '#00000000',
     cursorAccent: t.bg,
     selectionBackground: `${t.accent}55`,
     black, red, green, yellow, blue, magenta, cyan, white,

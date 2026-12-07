@@ -35,6 +35,10 @@ export interface AppState {
   theme: string
   /** Conta preferida para novos terminais do Claude. */
   account: Account
+  /** Abas (um terminal por vez) ou grade. */
+  view?: 'tabs' | 'grid'
+  /** Versão do visual: sobe quando o padrão muda, para migrar o estado salvo. */
+  ui?: number
 }
 
 export interface LimitInfo {

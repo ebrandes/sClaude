@@ -23,7 +23,7 @@ const api = {
   saveImage: (b64: string): Promise<string> => ipcRenderer.invoke('image:save', b64),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
   pathOf: (f: File): string => webUtils.getPathForFile(f),
-  setBg: (color: string): void => ipcRenderer.send('window:bg', color),
+  setBg: (color: string, symbol?: string): void => ipcRenderer.send('window:bg', color, symbol),
   onTerm: (fn: (e: TermEvent) => void) => listen('term:event', fn),
   onFocus: (fn: (id: string) => void) => listen('term:focus', fn),
   onSwitched: (fn: (p: { id: string; account: Account }) => void) => listen('term:switched', fn),

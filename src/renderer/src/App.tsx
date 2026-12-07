@@ -4,9 +4,9 @@ import { themeByName } from '../../shared/themes'
 import { Annotator } from './components/Annotator'
 import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
-import { TermPane } from './components/TermPane'
+import { Dot, TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setTermTheme, useStatuses, writeInput } from './termhost'
-import { accountNames, applyTheme, basename, newId, quotePath } from './util'
+import { accountLabel, accountNames, applyTheme, basename, newId, quotePath } from './util'
 
 const isMac = window.sc.platform === 'darwin'
 /** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
@@ -74,7 +74,7 @@ export function App() {
     [state, update]
   )
 
-  const theme = useMemo(() => themeByName(state?.theme ?? 'noite'), [state?.theme])
+  const theme = useMemo(() => themeByName(state?.theme ?? 'terminal'), [state?.theme])
   useEffect(() => {
     applyTheme(theme)
     setTermTheme(theme)
@@ -179,99 +179,152 @@ export function App() {
 
   if (!state) return null
 
-  const visibleTerms = (p: Project): TermSpec[] => (maxed && p.terms.some(t => t.id === maxed) ? p.terms.filter(t => t.id === maxed) : p.terms)
+  const tabs = (state.view ?? 'tabs') === 'tabs'
+  /** Nas abas: o terminal ativo se for desta pasta, senão o primeiro. */
+  const current = (p: Project): TermSpec | undefined => p.terms.find(t => t.id === activeTerm) ?? p.terms[0]
+  const visibleTerms = (p: Project): TermSpec[] => {
+    if (tabs) {
+      const c = current(p)
+      return c ? [c] : []
+    }
+    return maxed && p.terms.some(t => t.id === maxed) ? p.terms.filter(t => t.id === maxed) : p.terms
+  }
   const act = activeTerm ? state.projects.flatMap(p => p.terms).find(t => t.id === activeTerm) : undefined
+  const quick = (agent: TermSpec['agent']): void => {
+    if (!project) {
+      void addProject()
+      return
+    }
+    openTerm({ id: newId(), title: agent, agent, account: agent === 'claude' ? state.account : undefined, sessionId: agent === 'claude' ? crypto.randomUUID() : undefined })
+  }
+  const shells = state.projects.reduce((n, p) => n + p.terms.length, 0)
 
   return (
-    <div className="app">
-      <Sidebar
-        state={state}
-        env={env}
-        activeTerm={activeTerm}
-        onSelectProject={id => update(s => ({ ...s, activeProject: id }))}
-        onAddProject={() => void addProject()}
-        onRemoveProject={removeProject}
-        onSelectTerm={(pid, tid) => {
-          update(s => ({ ...s, activeProject: pid }))
-          setActiveTerm(tid)
-          if (maxed) setMaxed(tid)
-          focusTerm(tid)
-        }}
-        onTheme={name => update(s => ({ ...s, theme: name }))}
-        onPreferred={a => update(s => ({ ...s, account: a }))}
-        onLogin={login}
-        onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
-      />
-      <main className="main">
-        <div className="toolbar">
-          <span className="crumb">{project ? project.path : 'nenhuma pasta aberta'}</span>
-          <span className="grow" />
-          {project && (
-            <>
-              <button onClick={() => openTerm({ id: newId(), title: 'shell', agent: 'shell' })} title="Shell">
-                shell
-              </button>
-              <button className="primary" onClick={() => setNewTask(true)} title={`Nova tarefa (${isMac ? '⌘T' : 'Ctrl+Shift+T'})`}>
-                + nova tarefa
-              </button>
-            </>
-          )}
-        </div>
-        <div className="grids">
-          {state.projects.map(p => {
-            const vis = visibleTerms(p)
-            const shown = p.id === state.activeProject
-            return (
-              <div key={p.id} className="grid" style={{ display: shown ? 'grid' : 'none', gridTemplateColumns: `repeat(${cols(vis.length)}, minmax(0, 1fr))` }}>
-                {p.terms.map(t => (
-                  <TermPane
-                    key={t.id}
-                    spec={t}
-                    cwd={p.path}
-                    restore={restored.current.has(t.id)}
-                    status={statuses.get(t.id)}
-                    active={t.id === activeTerm}
-                    visible={shown && vis.includes(t)}
-                    maximized={maxed === t.id}
-                    onFocus={() => setActiveTerm(t.id)}
-                    onClose={() => closeTerm(t.id)}
-                    onToggleMax={() => setMaxed(m => (m === t.id ? null : t.id))}
-                    onImage={src => setAnnot({ termId: t.id, src })}
-                  />
-                ))}
-                {shown && p.terms.length === 0 && (
-                  <div className="blank">
-                    <p>{p.name}</p>
-                    <button className="primary" onClick={() => setNewTask(true)}>
-                      + nova tarefa
-                    </button>
-                    <span className="muted">{isMac ? '⌘T' : 'Ctrl+Shift+T'} · cole imagens direto no terminal · arraste arquivos</span>
-                  </div>
-                )}
+    <div className={`app ${isMac ? 'mac' : 'win'}`}>
+      <header className="titlebar">
+        <span className="brand">
+          <b>❯_</b> sclaude
+        </span>
+        <span className="crumb">{project ? project.path : ''}</span>
+        <span className="grow" />
+        {project && (
+          <>
+            <button className={`ico ${tabs ? '' : 'on'}`} title="Grade / abas" onClick={() => update(s => ({ ...s, view: tabs ? 'grid' : 'tabs' }))}>
+              {tabs ? '▮▮▮' : '▭'}
+            </button>
+            <button className="ico" title={`Nova tarefa (${isMac ? '⌘T' : 'Ctrl+Shift+T'})`} onClick={() => setNewTask(true)}>
+              + tarefa
+            </button>
+          </>
+        )}
+      </header>
+      <div className="body">
+        <Sidebar
+          state={state}
+          env={env}
+          activeTerm={activeTerm}
+          onSelectProject={id => update(s => ({ ...s, activeProject: id }))}
+          onAddProject={() => void addProject()}
+          onRemoveProject={removeProject}
+          onSelectTerm={(pid, tid) => {
+            update(s => ({ ...s, activeProject: pid }))
+            setActiveTerm(tid)
+            if (maxed) setMaxed(tid)
+            focusTerm(tid)
+          }}
+          onQuick={quick}
+          onTheme={name => update(s => ({ ...s, theme: name }))}
+          onPreferred={a => update(s => ({ ...s, account: a }))}
+          onLogin={login}
+          onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
+        />
+        <main className="main">
+          {tabs && project && project.terms.length > 0 && (
+            <div className="tabs">
+              {project.terms.map(t => (
+                <div
+                  key={t.id}
+                  className={`tab ${t.id === current(project)?.id ? 'on' : ''}`}
+                  onClick={() => {
+                    setActiveTerm(t.id)
+                    focusTerm(t.id)
+                  }}
+                  onAuxClick={e => e.button === 1 && closeTerm(t.id)}
+                  title={t.why?.join('\n')}
+                >
+                  <Dot s={statuses.get(t.id)} />
+                  <span className="tab-name">{t.title}</span>
+                  <span
+                    className="tab-x"
+                    onClick={e => {
+                      e.stopPropagation()
+                      closeTerm(t.id)
+                    }}
+                  >
+                    ×
+                  </span>
+                </div>
+              ))}
+              <div className="tab add" onClick={() => setNewTask(true)} title="Nova tarefa">
+                +
               </div>
-            )
-          })}
-          {!project && (
-            <div className="blank">
-              <p>sClaude</p>
-              <button className="primary" onClick={() => void addProject()}>
-                abrir uma pasta
-              </button>
-              <span className="muted">Claude Code (2 contas) e OpenCode, com orquestrador, cockpit e skills sempre atualizadas</span>
             </div>
           )}
-        </div>
-        <div className="status">
-          {act ? (
-            <>
-              <span>{act.title}</span>
-              {act.why && <span className="muted">{act.why.join(' · ')}</span>}
-            </>
-          ) : (
-            <span className="muted">{isMac ? '⌘T nova tarefa · ⌘1-9 terminais · ⌘⏎ maximizar · ⌘[ ] pastas' : 'Ctrl+Shift+T nova tarefa · Ctrl+Shift+1-9 terminais · Ctrl+Shift+Enter maximizar'}</span>
-          )}
-        </div>
-      </main>
+          <div className="grids">
+            {state.projects.map(p => {
+              const vis = visibleTerms(p)
+              const shown = p.id === state.activeProject
+              return (
+                <div key={p.id} className={`grid ${tabs ? 'tabbed' : ''}`} style={{ display: shown ? 'grid' : 'none', gridTemplateColumns: `repeat(${tabs ? 1 : cols(vis.length)}, minmax(0, 1fr))` }}>
+                  {p.terms.map(t => (
+                    <TermPane
+                      key={t.id}
+                      spec={t}
+                      cwd={p.path}
+                      restore={restored.current.has(t.id)}
+                      status={statuses.get(t.id)}
+                      active={t.id === activeTerm || (tabs && t.id === current(p)?.id)}
+                      visible={shown && vis.includes(t)}
+                      bare={tabs}
+                      maximized={maxed === t.id}
+                      onFocus={() => setActiveTerm(t.id)}
+                      onClose={() => closeTerm(t.id)}
+                      onToggleMax={() => setMaxed(m => (m === t.id ? null : t.id))}
+                      onImage={src => setAnnot({ termId: t.id, src })}
+                    />
+                  ))}
+                  {shown && p.terms.length === 0 && (
+                    <div className="blank">
+                      <p>
+                        <b>❯</b> {p.name}
+                      </p>
+                      <button onClick={() => setNewTask(true)}>[ + nova tarefa ]</button>
+                      <span className="muted">{isMac ? '⌘T' : 'ctrl+shift+t'} · cole imagens no terminal · arraste arquivos</span>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            {!project && (
+              <div className="blank">
+                <p>
+                  <b>❯_</b> sclaude
+                </p>
+                <button onClick={() => void addProject()}>[ abrir uma pasta ]</button>
+                <span className="muted">claude code (2 contas) + opencode · orquestrador · cockpit · skills sempre atualizadas</span>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+      <footer className="status">
+        <span>
+          {shells} {shells === 1 ? 'terminal' : 'terminais'}
+          {act?.why?.length ? <span className="muted"> · {act.why.join(' · ')}</span> : null}
+        </span>
+        <span className="grow" />
+        <span className="muted">{project ? `${project.name} · ${act ? (act.agent === 'claude' ? accountLabel(act.account) + (act.model ? ` · ${act.model}` : '') : act.agent) : '-'}` : isMac ? '⌘T nova tarefa · ⌘O pasta' : 'ctrl+shift+t nova tarefa · ctrl+shift+o pasta'}</span>
+      </footer>
       {newTask && project && <NewTask cwd={project.path} env={env} account={state.account} onOpen={s => openTerm(s)} onCancel={() => setNewTask(false)} />}
       {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
     </div>

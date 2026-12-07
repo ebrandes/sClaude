@@ -13,7 +13,38 @@ interface Host {
   term: Terminal
   fit: FitAddon
   el: HTMLDivElement
+  caret: HTMLDivElement
   opened: boolean
+}
+
+/** Tamanho de uma célula em px (API interna do xterm, estável há anos). */
+function cell(term: Terminal): { w: number; h: number } | null {
+  const d = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } } })._core?._renderService?.dimensions?.css?.cell
+  return d && d.width > 0 ? { w: d.width, h: d.height } : null
+}
+
+function cursorHidden(term: Terminal): boolean {
+  return !!(term as unknown as { _core?: { coreService?: { isCursorHidden?: boolean } } })._core?.coreService?.isCursorHidden
+}
+
+/**
+ * Cursor em bloco que desliza até a posição nova (em vez de pular), pisca parado e
+ * fica vazado sem foco. Esconde quando o programa esconde o cursor.
+ */
+function moveCaret(h: Host): void {
+  const c = cell(h.term)
+  const screen = h.el.querySelector('.xterm-screen') as HTMLElement | null
+  if (!c || !screen) return
+  const b = h.term.buffer.active
+  const hidden = cursorHidden(h.term) || b.viewportY !== b.baseY
+  h.caret.style.display = hidden ? 'none' : ''
+  h.caret.style.width = `${c.w}px`
+  h.caret.style.height = `${c.h}px`
+  h.caret.style.transform = `translate(${screen.offsetLeft + b.cursorX * c.w}px, ${screen.offsetTop + b.cursorY * c.h}px)`
+  // digitando: para de piscar até ficar parado
+  h.caret.classList.remove('idle')
+  clearTimeout((h.caret as unknown as { t?: number }).t)
+  ;(h.caret as unknown as { t?: number }).t = window.setTimeout(() => h.caret.classList.add('idle'), 500)
 }
 
 const hosts = new Map<string, Host>()
@@ -56,9 +87,11 @@ const isMac = window.sc.platform === 'darwin'
 function create(spec: TermSpec): Host {
   const term = new Terminal({
     fontFamily: '"JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace',
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 1.15,
-    cursorBlink: true,
+    cursorBlink: false,
+    cursorStyle: 'block',
+    cursorInactiveStyle: 'none',
     allowProposedApi: true,
     scrollback: 10000,
     macOptionIsMeta: true,
@@ -68,6 +101,9 @@ function create(spec: TermSpec): Host {
   term.loadAddon(fit)
   const el = document.createElement('div')
   el.className = 'xterm-host'
+  const caret = document.createElement('div')
+  caret.className = 'caret idle'
+  el.appendChild(caret)
   term.attachCustomKeyEventHandler(ev => {
     if (ev.type !== 'keydown') return true
     // Shift+Enter: nova linha no Claude Code (como o /terminal-setup faz)
@@ -99,7 +135,16 @@ function create(spec: TermSpec): Host {
   })
   term.onBell(() => setStatus(spec.id, 'waiting'))
   term.onResize(({ cols, rows }) => window.sc.resize(spec.id, cols, rows))
-  return { term, fit, el, opened: false }
+  const host: Host = { term, fit, el, caret, opened: false }
+  let raf = 0
+  const sched = (): void => {
+    cancelAnimationFrame(raf)
+    raf = requestAnimationFrame(() => moveCaret(host))
+  }
+  term.onCursorMove(sched)
+  term.onRender(sched)
+  term.onScroll(sched)
+  return host
 }
 
 const cwdOf = new Map<string, string>()
@@ -113,7 +158,11 @@ export function attach(spec: TermSpec, cwd: string, container: HTMLElement, rest
   }
   cwdOf.set(spec.id, cwd)
   if (h.el.parentElement !== container) container.appendChild(h.el)
-  if (!h.term.element) h.term.open(h.el)
+  if (!h.term.element) {
+    h.term.open(h.el)
+    h.term.textarea?.addEventListener('focus', () => h!.caret.classList.remove('blur'))
+    h.term.textarea?.addEventListener('blur', () => h!.caret.classList.add('blur'))
+  }
   refit(spec.id)
   if (!h.opened) {
     h.opened = true

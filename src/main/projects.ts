@@ -2,11 +2,14 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { AppState } from '../shared/types'
 import { STATE_FILE } from './paths'
 
-const EMPTY: AppState = { projects: [], theme: 'noite', account: 'a' }
+const EMPTY: AppState = { projects: [], theme: 'terminal', account: 'a', view: 'tabs', ui: 2 }
 
 export function loadState(): AppState {
   try {
-    return { ...EMPTY, ...(JSON.parse(readFileSync(STATE_FILE, 'utf8')) as Partial<AppState>) }
+    const saved = JSON.parse(readFileSync(STATE_FILE, 'utf8')) as Partial<AppState>
+    // visual novo: quem veio da v1 passa para o tema e as abas novas
+    if ((saved.ui ?? 1) < 2) return { ...EMPTY, ...saved, theme: 'terminal', view: 'tabs', ui: 2 }
+    return { ...EMPTY, ...saved }
   } catch {
     return { ...EMPTY }
   }

@@ -21,6 +21,11 @@ const base16 = (b: string, r: string, g: string, y: string, bl: string, m: strin
 
 export const THEMES: Theme[] = [
   {
+    name: 'terminal', bg: '#0a0a0b', panel: '#0e0e10', line: '#26262a', text: '#e4e4e7', muted: '#7a7a82',
+    accent: '#8b7cf6', accent2: '#2dd4e6', good: '#4ade80', warn: '#fbbf24', bad: '#f87171',
+    ansi: base16('#3a3a40', '#f87171', '#4ade80', '#fbbf24', '#8b7cf6', '#c084fc', '#2dd4e6', '#e4e4e7')
+  },
+  {
     name: 'noite', bg: '#0b0b10', panel: '#111118', line: '#22222e', text: '#e6e6ef', muted: '#7d7d92',
     accent: '#8b7cff', accent2: '#22d3ee', good: '#4ade80', warn: '#fbbf24', bad: '#f87171',
     ansi: base16('#3a3a4a', '#f87171', '#4ade80', '#fbbf24', '#8b7cff', '#e879f9', '#22d3ee', '#e6e6ef')

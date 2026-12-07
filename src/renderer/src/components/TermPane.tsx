@@ -22,6 +22,8 @@ export function TermPane(props: {
   status: TermStatus | undefined
   active: boolean
   visible: boolean
+  /** Nas abas o cabeçalho some (o nome já está na aba). */
+  bare?: boolean
   maximized: boolean
   onFocus: () => void
   onClose: () => void
@@ -80,7 +82,7 @@ export function TermPane(props: {
 
   return (
     <div
-      className={`pane ${props.active ? 'active' : ''} ${drag ? 'drag' : ''}`}
+      className={`pane ${props.active ? 'active' : ''} ${drag ? 'drag' : ''} ${props.bare ? 'bare' : ''}`}
       style={{ display: props.visible ? undefined : 'none' }}
       onMouseDown={props.onFocus}
       onDragOver={e => {
@@ -90,6 +92,7 @@ export function TermPane(props: {
       onDragLeave={() => setDrag(false)}
       onDrop={onDrop}
     >
+      {!props.bare && (
       <div className="pane-head" onDoubleClick={props.onToggleMax}>
         <Dot s={props.status} />
         <span className="pane-title">{spec.title}</span>
@@ -107,6 +110,7 @@ export function TermPane(props: {
           ×
         </button>
       </div>
+      )}
       <div className="pane-body" ref={box} />
     </div>
   )

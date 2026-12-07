@@ -57,6 +57,9 @@ function createWindow(): void {
     backgroundColor: t.bg,
     title: 'sClaude',
     autoHideMenuBar: true,
+    // barra de título integrada: os botões do sistema ficam por cima do cabeçalho do app
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: t.bg, symbolColor: t.muted, height: 38 } }),
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, contextIsolation: true }
   })
   win.on('focus', () => win?.flashFrame(false))
@@ -94,7 +97,16 @@ function ipc(): void {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })
     return r.canceled ? null : (r.filePaths[0] ?? null)
   })
-  ipcMain.on('window:bg', (_e, color: string) => win?.setBackgroundColor(color))
+  ipcMain.on('window:bg', (_e, color: string, symbol?: string) => {
+    win?.setBackgroundColor(color)
+    if (process.platform !== 'darwin') {
+      try {
+        win?.setTitleBarOverlay({ color, symbolColor: symbol ?? '#888', height: 38 })
+      } catch {
+        /* Linux sem overlay */
+      }
+    }
+  })
 }
 
 app.whenReady().then(() => {
