@@ -378,7 +378,7 @@ export function AccountPick(props: { state: AppState; env: Environment | null; o
   const at = switchAt(props.state)
   return (
     <span className="acc-pick">
-      <select value={props.state.account} title="Conta para terminais novos do Claude" onChange={e => props.onPick(e.target.value)}>
+      <select value={props.state.account} title="Conta dos Claudes (novos e abertos)" onChange={e => props.onPick(e.target.value)}>
         {accountList(props.state).map(({ id, label }) => {
           const a = props.env?.accounts.find(x => x.id === id)
           const pct = weekPct(a?.limit)

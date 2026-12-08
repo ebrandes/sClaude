@@ -189,9 +189,42 @@ function onNet(s: NetState, prev: NetState | null): void {
 
 const belled = new Set<string>()
 
+/** Claudes que trabalhavam quando você escolheu outra conta: trocam quando o turno acaba. */
+const movePending = new Map<string, Account>()
+
+/**
+ * Você escolheu outra conta na barra lateral: os Claudes abertos passam para ela, continuando a
+ * conversa (se a conta vê as conversas das outras). Quem está no meio de um turno espera terminar.
+ */
+function moveAllTo(to: Account): void {
+  movePending.clear()
+  for (const p of state.projects)
+    for (const t of p.terms) {
+      const cur = terms.specOf(t.id)
+      if (!cur || cur.agent !== 'claude' || cur.login || (cur.account ?? 'a') === to) continue
+      if (terms.statusOf(t.id) === 'working') movePending.set(t.id, to)
+      else moveTo(t.id, to)
+    }
+}
+
+function moveTo(id: string, to: Account): void {
+  movePending.delete(id)
+  const cur = terms.specOf(id)
+  if (!cur || cur.agent !== 'claude' || (cur.account ?? 'a') === to || terms.statusOf(id) === 'exited') return
+  const from = cur.account ?? 'a'
+  const resume = sharesProjects(to) ? cur.sessionId : undefined
+  activity(id, 'status', `conta escolhida: trocou da ${from} para a ${to} e ${resume ? 'continuou a conversa' : 'abriu uma conversa nova (a conta não vê as conversas das outras)'}`)
+  const note = cur.remote ? remoteMoved(id, to) : undefined
+  void terms.restart(id, { account: to, ...(resume ? {} : { sessionId: undefined }) }, resume, note).then(spec => spec && send('term:switched', { id, account: to }))
+}
+
 const terms = new Terms(
   e => {
     if (e.status || e.exitCode !== undefined) keepAwake(e.exitCode !== undefined ? { id: e.id, status: 'exited' } : e)
+    // terminou o turno: agora pode trocar para a conta escolhida
+    const pend = movePending.get(e.id)
+    if (pend && e.status && e.status !== 'working') queueMicrotask(() => moveTo(e.id, pend))
+    if (e.exitCode !== undefined) movePending.delete(e.id)
     // o Claude avisa o fim do turno pelo cockpit (mais preciso); os outros pela saída parando
     // um cartão por sino: até você digitar, cada redesenho volta a "esperando" sem repetir
     if (e.status === 'waiting' && !belled.has(e.id)) {
@@ -334,7 +367,10 @@ function createWindow(): void {
 function ipc(): void {
   ipcMain.handle('state:load', () => state)
   ipcMain.on('state:save', (_e, s: AppState) => {
+    const was = state.account
     state = s
+    // conta escolhida na barra lateral: vale também para os Claudes já abertos
+    if (s.account && s.account !== was) moveAllTo(s.account)
     saveState(s)
     setAccountIds(s.accounts)
     setDictate(!!s.prefs?.dictateAnywhere)
