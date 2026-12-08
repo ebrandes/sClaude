@@ -85,6 +85,7 @@ button.ico:hover { color: var(--text); }
 .tab:hover { color: var(--text); }
 .tab.on { color: var(--text); font-weight: 600; background: var(--bg); border-color: var(--line); border-bottom: 1px solid var(--bg); }
 .tab-name { overflow: hidden; text-overflow: ellipsis; }
+.rc { color: var(--good); font-size: 10.5px; white-space: nowrap; }
 .tab-x { opacity: 0; color: var(--muted); padding: 0 2px; }
 .tab:hover .tab-x, .tab.on .tab-x { opacity: .7; }
 .tab-x:hover { opacity: 1; color: var(--text); }

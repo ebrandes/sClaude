@@ -9,6 +9,7 @@ import { DictateAnywhere, VoiceButton, legacyVoiceLang } from './components/Voic
 import { Editable } from './components/Editable'
 import { LinksButton } from './components/Links'
 import { NetDot } from './components/Net'
+import { RemoteButton } from './components/Remote'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setCursorShape, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
@@ -345,6 +346,7 @@ export function App() {
             <LinksButton termId={act ? act.id : null} />
             <ActivityButton onOpen={goTo} />
             <VoiceButton termId={act ? act.id : null} prefs={state.prefs} onPrefs={p => update(s => ({ ...s, prefs: { ...s.prefs, ...p } }))} />
+            <RemoteButton spec={act} status={act ? statuses.get(act.id) : undefined} onChange={(id, on) => patchTerm(id, t => ({ ...t, remote: on || undefined }))} />
             <CockpitButton spec={act} open={panel} onToggle={togglePanel} />
             <button className={`ico ${tabs ? '' : 'on'}`} title="Grade / abas" onClick={() => update(s => ({ ...s, view: tabs ? 'grid' : 'tabs' }))}>
               {tabs ? '▮▮▮' : '▭'}
@@ -402,6 +404,11 @@ export function App() {
                 >
                   <Dot s={statuses.get(t.id)} />
                   <Editable className="tab-name" value={t.title} onSave={v => renameTerm(t.id, v)} />
+                  {t.remote && (
+                    <span className="rc" title="Remote Control ligado">
+                      ⌁
+                    </span>
+                  )}
                   <span
                     className="tab-x"
                     onClick={e => {

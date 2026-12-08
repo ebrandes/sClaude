@@ -104,6 +104,11 @@ export function TermPane(props: {
         <span className="pane-badge" title={spec.why?.join('\n')}>
           {badge(spec)}
         </span>
+        {spec.remote && (
+          <span className="rc" title="Remote Control ligado: continue pelo app do Claude no celular">
+            ⌁ remote
+          </span>
+        )}
         <span className="grow" />
         <button title="Reiniciar" onClick={() => restartTerm(spec)}>
           ↻

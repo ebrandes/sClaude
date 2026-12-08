@@ -24,6 +24,8 @@ const api = {
   bell: (id: string): void => ipcRenderer.send('term:bell', id),
   resize: (id: string, cols: number, rows: number): void => ipcRenderer.send('term:resize', id, cols, rows),
   kill: (id: string): void => ipcRenderer.send('term:kill', id),
+  /** Liga ou desliga o Remote Control: o main reabre o Claude na mesma conversa. */
+  setRemote: (id: string, on: boolean): Promise<boolean> => ipcRenderer.invoke('term:remote', id, on),
   /** Conta de um Claude novo: a preferida, ou outra com folga se ela passou do limite semanal. */
   pickAccount: (): Promise<{ account: Account; why: string }> => ipcRenderer.invoke('account:pick'),
   saveImage: (b64: string): Promise<string> => ipcRenderer.invoke('image:save', b64),

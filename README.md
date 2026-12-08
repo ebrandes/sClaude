@@ -7,6 +7,7 @@ Terminal de agentes: pastas de projeto à esquerda, grade de terminais com Claud
 - **Skills do mattpocock** sempre atuais: `git pull` ao abrir (no máximo 1x/hora) e cópia para as duas contas.
 - **Imagens**: cole (Ctrl+V / ⌘V) no terminal, anote (seta, caixa, texto, caneta) e envie; arraste arquivos para mandar o caminho.
 - Conversas continuam ao reabrir o app; aviso do sistema quando uma tarefa longa termina com o app em segundo plano.
+- **Remote Control** (botão `⌁ remote`, por terminal): continue a conversa pelo app do Claude no celular ou em claude.ai/code. Vale ao reabrir o app e na troca de conta (com aviso, porque o celular precisa estar na conta nova). Com ele ligado, o PC não dorme e fechar a janela esconde o sClaude na bandeja.
 
 ## Rodar
 

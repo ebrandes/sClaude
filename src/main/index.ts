@@ -4,10 +4,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account, ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
-import { accountIds, accountsInfo, unlistedAccounts, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
+import { accountEmail, accountIds, accountsInfo, unlistedAccounts, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
-import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase } from './dictate'
+import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase, setTrayRemote } from './dictate'
 import { which } from './exec'
 import { pruneImages, saveImage } from './images'
 import { checkNet, isOnline, markOffline, netState, watchNet } from './net'
@@ -18,6 +18,10 @@ import { skillsState, syncSkills } from './skills'
 import { transcribe, voiceInfo, warmVoice } from './voice'
 
 let win: BrowserWindow | null = null
+/** Saindo de verdade (menu da bandeja, ⌘Q, Windows desligando): fechar a janela não esconde mais. */
+let quitting = false
+/** A pergunta de fechar já está aberta (dois cliques no × não abrem duas). */
+let asking = false
 let state: AppState = loadState()
 setAccountIds(state.accounts)
 setSwitchAt(state.prefs?.autoSwitchAt)
@@ -29,6 +33,7 @@ const send = (ch: string, payload: unknown): void => {
 /**
  * O PC não dorme enquanto um agente trabalha nem até 3 h depois do último uso (digitar ou um
  * agente parar): uma tarefa longa da madrugada não para no meio, e uma pausa curta não derruba nada.
+ * Com Remote Control ligado não há prazo: dormir tiraria a sessão do alcance do celular.
  * A tela pode apagar; só a suspensão fica bloqueada.
  */
 const AWAKE_MS = 3 * 60 * 60 * 1000
@@ -37,7 +42,7 @@ let blocker: number | null = null
 let lastUse = 0
 let awakeTimer: NodeJS.Timeout | undefined
 function awake(): void {
-  const want = working.size > 0 || Date.now() - lastUse < AWAKE_MS
+  const want = working.size > 0 || Date.now() - lastUse < AWAKE_MS || terms.remoteCount() > 0
   if (want && blocker === null) blocker = powerSaveBlocker.start('prevent-app-suspension')
   else if (!want && blocker !== null) {
     powerSaveBlocker.stop(blocker)
@@ -50,6 +55,27 @@ function touch(): void {
   awakeTimer = setTimeout(awake, AWAKE_MS + 1000)
   awake()
 }
+/** Quantos Claudes com Remote Control: segura o PC acordado e aparece na bandeja. */
+let remoteShown = -1
+function remoteTick(): void {
+  const n = terms.remoteCount()
+  if (n === remoteShown) return
+  remoteShown = n
+  awake()
+  setTrayRemote(n)
+}
+
+/**
+ * Remote Control numa conta nova: o celular só vê sessões da conta em que está logado.
+ * Vira um cartão na atividade e uma linha amarela no terminal, antes do Claude desenhar.
+ */
+function remoteMoved(id: string, to: Account): string {
+  const mail = accountEmail(to)
+  const text = `Remote Control: a sessão agora está na conta ${to}${mail ? ` (${mail})` : ''}. No celular, entre nessa conta para continuar.`
+  activity(id, 'waiting', text)
+  return text
+}
+
 function keepAwake(e: TermEvent): void {
   const was = working.has(e.id)
   if (e.status) {
@@ -200,26 +226,43 @@ const terms = new Terms(
       return
     }
     activity(id, 'status', `conta ${from} em ${used}: trocou para a conta ${to.id} (${Math.round(to.weekly)}%) e ${sharesProjects(to.id) ? 'continuou a conversa' : 'abriu uma conversa nova (a conta não vê as conversas das outras)'}`)
-    void terms.restart(id, { account: to.id }, sharesProjects(to.id) ? sid : undefined).then(spec => spec && send('term:switched', { id, account: to.id }))
+    const note = cur.remote ? remoteMoved(id, to.id) : undefined
+    void terms.restart(id, { account: to.id }, sharesProjects(to.id) ? sid : undefined, note).then(spec => spec && send('term:switched', { id, account: to.id }))
   }
 )
 
 /**
  * Reabrir (app abrindo ou reinício do terminal): conta salva acima do limite vai para uma com folga.
  * As conversas ficam na pasta compartilhada (linkProjects), então o --resume continua na outra conta;
- * sem o link, abre uma conversa nova e avisa.
+ * sem o link, abre uma conversa nova e avisa. Com Remote Control, `note` avisa no terminal que a
+ * sessão mudou de conta.
  */
-function onFreeAccount(spec: TermSpec): TermSpec {
-  if (spec.agent !== 'claude' || spec.login) return spec
-  const from = findTerm(spec.id)?.t.account ?? spec.account ?? 'a'
+function onFreeAccount(spec: TermSpec): { spec: TermSpec; note?: string } {
+  if (spec.agent !== 'claude' || spec.login) return { spec }
+  const saved = findTerm(spec.id)?.t
+  // o renderer guarda o spec de quando abriu: o Remote Control ligado depois vale pelo estado salvo
+  if (saved) spec = { ...spec, remote: saved.remote }
+  const from = saved?.account ?? spec.account ?? 'a'
   const at = switchAtPref()
-  if (!overLimit(limitOf(from), at)) return from === spec.account ? spec : { ...spec, account: from }
+  if (!overLimit(limitOf(from), at)) return { spec: { ...spec, account: from } }
   const to = freeAccount(from, at)
-  if (!to) return { ...spec, account: from }
+  if (!to) return { spec: { ...spec, account: from } }
   const resumes = sharesProjects(to.id)
   activity(spec.id, 'status', `reaberto na conta ${to.id} (${Math.round(to.weekly)}%): a conta ${from} está em ${Math.round(weekPct(limitOf(from)))}% da semana${resumes ? '' : '; conversa nova (a conta não vê as conversas das outras)'}`)
   send('term:switched', { id: spec.id, account: to.id })
-  return { ...spec, account: to.id, ...(resumes ? {} : { sessionId: undefined }) }
+  return { spec: { ...spec, account: to.id, ...(resumes ? {} : { sessionId: undefined }) }, note: spec.remote ? remoteMoved(spec.id, to.id) : undefined }
+}
+
+/** Sair de verdade (bandeja ou a pergunta de fechar): encerra os terminais. */
+function quitApp(): void {
+  quitting = true
+  app.quit()
+}
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) createWindow()
+  win?.show()
+  win?.focus()
 }
 
 async function environment(): Promise<Environment> {
@@ -246,6 +289,40 @@ function createWindow(): void {
     webPreferences: { preload: join(__dirname, '../preload/index.js'), sandbox: false, contextIsolation: true }
   })
   win.on('focus', () => win?.flashFrame(false))
+  // Windows desligando ou saindo da sessão: fecha de verdade, sem perguntar
+  win.on('session-end', () => (quitting = true))
+  // fechar com Remote Control ligado: esconde na bandeja (sair mataria a sessão que o celular usa)
+  win.on('close', e => {
+    const n = terms.remoteCount()
+    if (quitting || n === 0) return
+    e.preventDefault()
+    if (state.prefs?.closeToTray) {
+      win?.hide()
+      return
+    }
+    if (asking || !win) return
+    asking = true
+    void dialog
+      .showMessageBox(win, {
+        type: 'question',
+        title: 'sClaude',
+        message: n === 1 ? 'Um terminal está com Remote Control ligado.' : `${n} terminais estão com Remote Control ligado.`,
+        detail: 'Sair encerra esses Claudes, e o celular perde o acesso. Escondido na bandeja, o sClaude continua rodando, e o PC não dorme.',
+        buttons: ['Esconder na bandeja', 'Sair e encerrar', 'Cancelar'],
+        defaultId: 0,
+        cancelId: 2,
+        checkboxLabel: 'Esconder sem perguntar da próxima vez',
+        noLink: true
+      })
+      .then(({ response, checkboxChecked }) => {
+        asking = false
+        if (response === 0) {
+          win?.hide()
+          // a preferência é do renderer (dono do state.json): ele grava e manda o estado de volta
+          if (checkboxChecked) send('prefs:patch', { closeToTray: true })
+        } else if (response === 1) quitApp()
+      })
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
     return { action: 'deny' }
@@ -271,9 +348,26 @@ function ipc(): void {
   ipcMain.handle('term:open', (_e, spec: TermSpec, cwd: string, cols: number, rows: number, restore: boolean) => {
     if (terms.has(spec.id)) return
     clearStatus(spec.id)
-    return terms.open(restore ? onFreeAccount(spec) : spec, existsSync(cwd) ? cwd : homedir(), cols, rows, undefined, restore)
+    const { spec: s, note } = restore ? onFreeAccount(spec) : { spec }
+    return terms.open(s, existsSync(cwd) ? cwd : homedir(), cols, rows, undefined, restore, note)
   })
-  ipcMain.handle('term:reopen', (_e, spec: TermSpec, cwd: string, cols: number, rows: number) => terms.open(onFreeAccount(spec), existsSync(cwd) ? cwd : homedir(), cols, rows))
+  ipcMain.handle('term:reopen', (_e, spec: TermSpec, cwd: string, cols: number, rows: number) => {
+    const { spec: s, note } = onFreeAccount(spec)
+    return terms.open(s, existsSync(cwd) ? cwd : homedir(), cols, rows, undefined, false, note)
+  })
+  /**
+   * Liga ou desliga o Remote Control: reabre o Claude continuando a mesma conversa (--resume).
+   * O renderer só pede com o terminal parado, para não cortar um turno no meio.
+   */
+  ipcMain.handle('term:remote', async (_e, id: string, on: boolean) => {
+    const cur = terms.specOf(id)
+    // sem o id da conversa, reabrir começaria outra: não liga
+    if (!cur || cur.agent !== 'claude' || !cur.sessionId) return false
+    log(`remote control ${on ? 'ligado' : 'desligado'}: ${id}`)
+    const spec = await terms.restart(id, { remote: on }, cur.sessionId)
+    remoteTick()
+    return !!spec
+  })
   // conta nova: só cria a pasta de login (o renderer põe na lista e abre o terminal do /login)
   ipcMain.handle('account:add', () => createAccount(accountIds()))
   ipcMain.handle('account:logout', (_e, a: Account) => (/^[a-z0-9]+$/.test(String(a)) ? logoutAccount(a) : { ok: false, error: 'conta inválida' }))
@@ -346,25 +440,26 @@ app.whenReady().then(() => {
     toggle: () => send('dictate:toggle', null),
     // a preferência é do renderer (dono do state.json); ele grava e o state:save liga o atalho
     setPref: on => send('prefs:patch', { dictateAnywhere: on }),
-    show: () => {
-      win?.show()
-      win?.focus()
-    }
+    show: showWindow,
+    quit: quitApp
   })
   setDictate(!!state.prefs?.dictateAnywhere)
   pruneImages()
-  setInterval(pollCockpits, 3000)
+  setInterval(() => {
+    pollCockpits()
+    remoteTick()
+  }, 3000)
   setInterval(deliverScheduled, 15_000)
   watchNet(onNet)
   // skills em segundo plano: o app abre na hora
   void syncSkills().then(s => send('skills:state', s))
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
+  // Dock no Mac: volta a janela escondida (Remote Control) ou cria uma nova
+  app.on('activate', () => showWindow())
 })
 
 app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', () => {
+  quitting = true
   flushState()
   terms.dispose()
 })

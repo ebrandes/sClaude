@@ -3,7 +3,7 @@ import { accountEnv, linkProjects } from './accounts'
 import { which } from './exec'
 import { cockpitDir } from './paths'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 export interface Launch {
   file: string
@@ -45,8 +45,18 @@ async function viaWindowsShim(path: string, args: string[]): Promise<{ file: str
   return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/c', path, ...args.map(a => a.replace(/\r?\n/g, ' '))] }
 }
 
+/**
+ * Nome da sessão no Remote Control: pasta · terminal. Só letras, números e pontuação simples
+ * (no último recurso do Windows o argumento passa pelo cmd.exe, que leria & | < > ^ %).
+ */
+export function remoteName(cwd: string, title: string): string {
+  const clean = (s: string): string => s.replace(/[^\p{L}\p{N} ._,:()\-]+/gu, ' ').replace(/\s+/g, ' ').trim()
+  const name = [clean(basename(cwd)), clean(title)].filter(Boolean).join(' - ')
+  return (name || 'sclaude').slice(0, 60).trim()
+}
+
 /** Como lançar o agente de um terminal. Sem o agente instalado, cai num shell e avisa. */
-export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch & { missing?: string }> {
+export async function launchFor(spec: TermSpec, resume?: string, cwd = ''): Promise<Launch & { missing?: string }> {
   if (spec.agent === 'claude') {
     const path = await which('claude')
     if (!path) return { ...shell(), missing: 'claude' }
@@ -56,6 +66,7 @@ export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch
     if (spec.login) return { ...(await viaWindowsShim(path, ['auth', 'login'])), env: accountEnv(account) }
     const args = ['--plugin-dir', cockpitDir(), '--dangerously-skip-permissions']
     if (spec.model) args.push('--model', spec.model)
+    if (spec.remote) args.push('--remote-control', remoteName(cwd, spec.title))
     if (resume) args.push('--resume', resume)
     else {
       if (spec.sessionId) args.push('--session-id', spec.sessionId)

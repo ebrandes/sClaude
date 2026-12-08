@@ -20,7 +20,9 @@ let on = false
 let registered = false
 let phase: DictatePhase = 'idle'
 let error = ''
-let hooks: { toggle: () => void; setPref: (on: boolean) => void; show: () => void } | null = null
+let hooks: { toggle: () => void; setPref: (on: boolean) => void; show: () => void; quit: () => void } | null = null
+/** Claudes com Remote Control: o app fica na bandeja com a janela fechada. */
+let remote = 0
 
 /** Ícone do app na bandeja (16 px e @2x): cinza desligado, colorido ligado, bolinha vermelha gravando, âmbar transcrevendo. */
 const trayIcon = (state: string): Electron.NativeImage => nativeImage.createFromPath(iconPath(`tray-${state}.png`))
@@ -39,12 +41,15 @@ function refresh(): void {
         : phase === 'busy'
           ? 'transcrevendo…'
           : `ditado em qualquer app: ${KEY_LABEL} começa e para`
-  tray.setToolTip(`sClaude · ${what}${error && phase === 'idle' ? ` · ${error}` : ''}`)
+  const rc = remote ? `Remote Control: ${remote === 1 ? '1 terminal' : `${remote} terminais`} (o PC não dorme)` : ''
+  tray.setToolTip(`sClaude${rc ? ` · ${rc}` : ''} · ${what}${error && phase === 'idle' ? ` · ${error}` : ''}`)
   tray.setContextMenu(
     Menu.buildFromTemplate([
+      ...(rc ? [{ label: rc, enabled: false }, { type: 'separator' as const }] : []),
       { label: `Ditado em qualquer app (${KEY_LABEL})`, type: 'checkbox', checked: on, click: () => hooks?.setPref(!on) },
       { type: 'separator' },
-      { label: 'Mostrar o sClaude', click: () => hooks?.show() }
+      { label: 'Mostrar o sClaude', click: () => hooks?.show() },
+      { label: remote ? 'Sair do sClaude (encerra o Remote Control)' : 'Sair do sClaude', click: () => hooks?.quit() }
     ])
   )
 }
@@ -55,6 +60,13 @@ export function initTray(h: NonNullable<typeof hooks>): void {
   if (tray) return
   tray = new Tray(ICONS.off)
   tray.on('click', () => tray?.popUpContextMenu())
+  refresh()
+}
+
+/** Quantos terminais com Remote Control (menu e dica da bandeja). */
+export function setTrayRemote(n: number): void {
+  if (n === remote) return
+  remote = n
   refresh()
 }
 

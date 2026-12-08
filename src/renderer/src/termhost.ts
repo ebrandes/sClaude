@@ -368,6 +368,12 @@ export function writeInput(id: string, text: string): void {
   focusTerm(id)
 }
 
+/** Limpa a tela antes de o main reabrir o processo (ex.: Remote Control): o Claude redesenha a conversa. */
+export function resetTerm(id: string): void {
+  hosts.get(id)?.term.reset()
+  setStatus(id, 'idle')
+}
+
 export function restartTerm(spec: TermSpec): void {
   const h = hosts.get(spec.id)
   if (!h) return

@@ -58,11 +58,13 @@ export class Terms {
    * `restore`: o app reabriu; continua a conversa do terminal. Se ela não existe
    * (o terminal nunca recebeu mensagem), o claude sai na hora e abrimos um novo.
    */
-  async open(spec: TermSpec, cwd: string, cols: number, rows: number, resume?: string, restore = false): Promise<void> {
+  async open(spec: TermSpec, cwd: string, cols: number, rows: number, resume?: string, restore = false, note?: string): Promise<void> {
     this.kill(spec.id)
     if (restore && !resume && spec.agent === 'claude' && spec.sessionId) resume = spec.sessionId
     const started = Date.now()
-    const l = await launchFor(spec, resume)
+    const l = await launchFor(spec, resume, cwd)
+    // antes do Claude desenhar: depois, uma linha de fora confundiria o redesenho dele
+    if (note) this.emit({ id: spec.id, data: `\x1b[33m${note}\x1b[0m\r\n` })
     log(`abrir ${spec.id} ${spec.agent}: ${l.file} ${JSON.stringify(l.args)} em ${cwd}`)
     let proc: pty.IPty
     try {
@@ -159,13 +161,20 @@ export class Terms {
     return this.live.get(id)?.status
   }
 
-  /** Reabre o terminal com outra configuração (troca de conta), continuando a conversa. */
-  async restart(id: string, patch: Partial<TermSpec>, resume?: string): Promise<TermSpec | undefined> {
+  /** Reabre o terminal com outra configuração (troca de conta, Remote Control), continuando a conversa. */
+  async restart(id: string, patch: Partial<TermSpec>, resume?: string, note?: string): Promise<TermSpec | undefined> {
     const l = this.live.get(id)
     if (!l) return undefined
     const spec = { ...l.spec, ...patch, prompt: undefined }
-    await this.open(spec, l.cwd, l.cols, l.rows, resume)
+    await this.open(spec, l.cwd, l.cols, l.rows, resume, false, note)
     return spec
+  }
+
+  /** Claudes rodando com Remote Control (os encerrados não contam: o celular não os alcança). */
+  remoteCount(): number {
+    let n = 0
+    for (const l of this.live.values()) if (l.spec.remote && l.spec.agent === 'claude' && l.status !== 'exited') n++
+    return n
   }
 
   dispose(): void {

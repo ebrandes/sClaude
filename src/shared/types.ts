@@ -24,6 +24,12 @@ export interface TermSpec {
   pinned?: boolean
   /** Só o login da conta (`claude auth login`), no modal de login, fora de qualquer pasta. */
   login?: boolean
+  /**
+   * Remote Control do Claude: a sessão aparece no app do Claude (celular) e no claude.ai/code da
+   * conta do terminal. Vale ao reabrir o app e na troca de conta; o PC não dorme e fechar a janela
+   * esconde o app na bandeja enquanto houver um aberto.
+   */
+  remote?: boolean
   /** Fixado pelo usuário (estrela; filtro "só fixados"). */
   fav?: boolean
   archived?: boolean
@@ -58,6 +64,8 @@ export interface Prefs {
   cursor?: 'bar' | 'block' | 'underline'
   /** Painel lateral do cockpit (direita) aberto. */
   cockpitPanel?: boolean
+  /** Fechar a janela com Remote Control ligado esconde na bandeja sem perguntar. */
+  closeToTray?: boolean
 }
 
 /** Mensagem agendada para um terminal (guardada no main). */
