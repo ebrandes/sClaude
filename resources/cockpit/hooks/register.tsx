@@ -157,13 +157,18 @@ async function routeFor($: RouteHost, text: string) {
   const ctxTok = (await read($, meter)).ctxTokens ?? 0
   // Com o cache quente, trocar o modelo ou o esforço muda os parâmetros do pedido e pode invalidar o
   // cache do prompt (o próprio Claude lista model_changed e effort_changed como causas de falha):
-  // o contexto inteiro iria de novo a preço cheio. Regra conservadora: mantém o modelo do último
-  // pedido e o esforço também, salvo tarefa pesada (aí só o esforço sobe).
+  // o contexto inteiro iria de novo a preço cheio. Qualidade primeiro: subir de modelo sempre pode;
+  // o que se segura é a descida (mantém o modelo e o esforço do último pedido; em tarefa pesada só o
+  // esforço sobe). Modelo desconhecido de um dos lados: não dá para comparar, segura como antes.
   if (sent && ctxTok > 30_000 && cacheWarm(await $.clock.now())) {
+    const rank = (id: string) => ['haiku', 'sonnet', 'opus'].findIndex(m => id.includes(m))
+    const from = rank(sent.model)
+    const to = rank(r.model)
+    const upgrade = from >= 0 && to > from
     const modelChange = !sameModel(sent.model, r.model)
     // sem esforço no último pedido, mandar um agora também é mudança
     const effortChange = sent.effort !== r.effort
-    if (modelChange || (effortChange && r.tier !== 'pesado'))
+    if (!upgrade && (modelChange || (effortChange && r.tier !== 'pesado')))
       r = { ...r, why: 'mantido p/ não perder cache', hold: { model: sent.model, effort: r.tier === 'pesado' ? r.effort : sent.effort } }
   }
   await update($, route, () => r)
