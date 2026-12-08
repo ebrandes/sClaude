@@ -467,7 +467,10 @@ export const register: Register = on => {
       await $.fs.write(`${home}/cockpit-${term}.json`, JSON.stringify(snapshot)).catch(() => undefined)
     }
 
-    void $.ui.open({ id: PANE, title: 'cockpit', backgroundColor: (THEMES[(await read($, theme))] ?? MIDNIGHT).bg })
+    // Dentro do sClaude o painel do cockpit é o do próprio app (lê o arquivo da ponte): o painel do Claude
+    // ficaria repetido e, com o terminal estreito (vários terminais lado a lado), cai numa caixa acima da
+    // entrada, cortada embaixo. Lá ele só abre com /cockpit; no Claude solto abre como antes.
+    if (!term) void $.ui.open({ id: PANE, title: 'cockpit', backgroundColor: (THEMES[(await read($, theme))] ?? MIDNIGHT).bg })
     // cada registro isolado: uma falha não derruba os outros
     const attempts: Array<() => Promise<unknown>> = [
       () =>
