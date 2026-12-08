@@ -1,6 +1,7 @@
 /** Quem roda num terminal. `claude` usa uma das contas; `opencode` e `shell` não. */
 export type AgentKind = 'claude' | 'opencode' | 'shell'
-export type Account = 'a' | 'b'
+/** Id de uma conta do Claude: 'a' e 'b' são as de sempre; as novas ganham c, d… (pasta em SC_HOME/accounts). */
+export type Account = string
 export type Tier = 'leve' | 'padrao' | 'pesado'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
 
@@ -43,7 +44,7 @@ export interface Project {
 
 export interface Prefs {
   favOnly?: boolean
-  /** Troca de conta sozinha ao passar desta % do limite semanal. */
+  /** Troca de conta sozinha ao passar desta % do limite semanal (padrão 90). */
   autoSwitchAt?: number
   voiceKey?: 'ctrl+alt' | 'ctrl+win'
   /** Enter depois de transcrever. */
@@ -67,6 +68,8 @@ export interface AppState {
   theme: string
   /** Conta preferida para novos terminais do Claude. */
   account: Account
+  /** Contas listadas (padrão a e b). Tirar da lista não apaga a pasta de login. */
+  accounts?: { id: Account; label?: string }[]
   /** Abas (um terminal por vez) ou grade. */
   view?: 'tabs' | 'grid'
   /** Versão do visual: sobe quando o padrão muda, para migrar o estado salvo. */
@@ -88,9 +91,13 @@ export interface ActivityItem {
 }
 
 export interface LimitInfo {
+  /** O pior limite (5h ou semana). */
   percent: number
   resetsAt: string | null
   at: number
+  /** Só o semanal (arquivos antigos não têm: vale `percent`). */
+  weekly?: number
+  weeklyResetsAt?: string | null
 }
 
 export interface AccountInfo {
@@ -98,6 +105,8 @@ export interface AccountInfo {
   loggedIn: boolean
   email?: string
   limit?: LimitInfo
+  /** Pasta de login (CLAUDE_CONFIG_DIR). */
+  dir: string
 }
 
 export interface Environment {
@@ -188,6 +197,8 @@ export interface CockpitCtl {
   clearQueue?: boolean
   /** Sem conexão: a fila não envia até voltar a `false`. */
   hold?: boolean
+  /** % do limite semanal em que o cockpit pede outra conta. */
+  switchAt?: number
 }
 
 /** Progresso que o agente conta pelas ferramentas MCP status_update / status_done. */

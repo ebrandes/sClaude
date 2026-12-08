@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Account } from '../shared/types'
-import { ACCOUNTS } from './accounts'
+import { accountIds } from './accounts'
 import { run, which } from './exec'
 import { SC_HOME, claudeConfigDir } from './paths'
 
@@ -77,7 +77,7 @@ export async function syncSkills(force = false): Promise<SkillsState> {
     : await run(git, ['clone', '--depth', '1', REPO, DIR], { timeoutMs: 120_000 })
   if (r.code !== 0 && !existsSync(join(DIR, 'skills'))) return { ...last, error: r.stderr.trim().split('\n').pop() || 'falha no git' }
   const skills = findSkills(DIR)
-  for (const a of ACCOUNTS) {
+  for (const a of accountIds()) {
     try {
       install(a, skills)
     } catch {

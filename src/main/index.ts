@@ -2,9 +2,9 @@ import { BrowserWindow, Notification, app, dialog, ipcMain, powerSaveBlocker, sh
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Account, ActivityItem, AppState, CockpitCtl, Environment, NetState, Plan, Project, TermEvent, TermOverview, TermSpec, TranscribeOpts } from '../shared/types'
+import type { ActivityItem, AppState, CockpitCtl, Environment, NetState, Plan, Project, TermEvent, TermOverview, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
-import { accountsInfo } from './accounts'
+import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, overLimit, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
 import { which } from './exec'
@@ -19,6 +19,8 @@ import { transcribe, voiceInfo, warmVoice } from './voice'
 
 let win: BrowserWindow | null = null
 let state: AppState = loadState()
+setAccountIds(state.accounts)
+setSwitchAt(state.prefs?.autoSwitchAt)
 
 const send = (ch: string, payload: unknown): void => {
   if (win && !win.isDestroyed()) win.webContents.send(ch, payload)
@@ -188,12 +190,38 @@ const terms = new Terms(
     else win?.flashFrame(true)
   },
   (id, sid) => {
+    // o cockpit viu o limite passar: o sClaude escolhe a conta com folga (outro login, abaixo do limite)
     const cur = terms.specOf(id)
     if (!cur || cur.agent !== 'claude') return
-    const next: Account = (cur.account ?? 'a') === 'a' ? 'b' : 'a'
-    void terms.restart(id, { account: next }, sid).then(spec => spec && send('term:switched', { id, account: next }))
+    const from = cur.account ?? 'a'
+    const to = freeAccount(from, switchAtPref())
+    const used = `${Math.round(weekPct(limitOf(from)))}% da semana`
+    if (!to) {
+      activity(id, 'error', `conta ${from} em ${used} e nenhuma outra conta com folga (com outro login): continua na ${from}`)
+      return
+    }
+    activity(id, 'status', `conta ${from} em ${used}: trocou para a conta ${to.id} (${Math.round(to.weekly)}%) e ${sharesProjects(to.id) ? 'continuou a conversa' : 'abriu uma conversa nova (a conta não vê as conversas das outras)'}`)
+    void terms.restart(id, { account: to.id }, sharesProjects(to.id) ? sid : undefined).then(spec => spec && send('term:switched', { id, account: to.id }))
   }
 )
+
+/**
+ * Reabrir (app abrindo ou reinício do terminal): conta salva acima do limite vai para uma com folga.
+ * As conversas ficam na pasta compartilhada (linkProjects), então o --resume continua na outra conta;
+ * sem o link, abre uma conversa nova e avisa.
+ */
+function onFreeAccount(spec: TermSpec): TermSpec {
+  if (spec.agent !== 'claude') return spec
+  const from = findTerm(spec.id)?.t.account ?? spec.account ?? 'a'
+  const at = switchAtPref()
+  if (!overLimit(limitOf(from), at)) return from === spec.account ? spec : { ...spec, account: from }
+  const to = freeAccount(from, at)
+  if (!to) return { ...spec, account: from }
+  const resumes = sharesProjects(to.id)
+  activity(spec.id, 'status', `reaberto na conta ${to.id} (${Math.round(to.weekly)}%): a conta ${from} está em ${Math.round(weekPct(limitOf(from)))}% da semana${resumes ? '' : '; conversa nova (a conta não vê as conversas das outras)'}`)
+  send('term:switched', { id: spec.id, account: to.id })
+  return { ...spec, account: to.id, ...(resumes ? {} : { sessionId: undefined }) }
+}
 
 async function environment(): Promise<Environment> {
   const [accounts, claude, opencode] = await Promise.all([accountsInfo(), which('claude'), which('opencode')])
@@ -230,15 +258,22 @@ function ipc(): void {
   ipcMain.on('state:save', (_e, s: AppState) => {
     state = s
     saveState(s)
+    setAccountIds(s.accounts)
+    const at = switchAtPref()
+    setSwitchAt(s.prefs?.autoSwitchAt)
+    // limite de troca mudou: vale já para os Claudes abertos (pela ponte do cockpit)
+    if (switchAtPref() !== at) for (const p of s.projects) for (const t of p.terms) if (t.agent === 'claude' && terms.has(t.id)) sendCockpit(t.id, { switchAt: switchAtPref() })
   })
   ipcMain.handle('env:get', () => environment())
   ipcMain.handle('skills:sync', () => syncSkills(true))
   ipcMain.handle('term:open', (_e, spec: TermSpec, cwd: string, cols: number, rows: number, restore: boolean) => {
     if (terms.has(spec.id)) return
     clearStatus(spec.id)
-    return terms.open(spec, existsSync(cwd) ? cwd : homedir(), cols, rows, undefined, restore)
+    return terms.open(restore ? onFreeAccount(spec) : spec, existsSync(cwd) ? cwd : homedir(), cols, rows, undefined, restore)
   })
-  ipcMain.handle('term:reopen', (_e, spec: TermSpec, cwd: string, cols: number, rows: number) => terms.open(spec, existsSync(cwd) ? cwd : homedir(), cols, rows))
+  ipcMain.handle('term:reopen', (_e, spec: TermSpec, cwd: string, cols: number, rows: number) => terms.open(onFreeAccount(spec), existsSync(cwd) ? cwd : homedir(), cols, rows))
+  // conta nova: só cria a pasta de login (o renderer põe na lista e abre o terminal do /login)
+  ipcMain.handle('account:add', () => createAccount(accountIds()))
   ipcMain.on('term:write', (_e, id: string, data: string) => {
     terms.write(id, data)
     belled.delete(id)
@@ -255,7 +290,7 @@ function ipc(): void {
   })
   ipcMain.handle('plan', async (_e, text: string, cwd: string, projectId?: string) => {
     const env = await environment()
-    const p = await plan({ text, cwd, accounts: env.accounts, preferred: state.account, hasOpencode: env.hasOpencode })
+    const p = await plan({ text, cwd, accounts: env.accounts, preferred: state.account, hasOpencode: env.hasOpencode, switchAt: switchAtPref() })
     const proj = state.projects.find(x => x.id === projectId)
     return proj ? { ...p, overview: overview(proj), reuse: reuseFor(p, proj) } : p
   })

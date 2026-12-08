@@ -1,11 +1,11 @@
 import type { Account, AccountInfo, Effort, Plan, Tier } from '../shared/types'
 import { run, which } from './exec'
-import { accountEnv } from './accounts'
+import { accountEnv, overLimit, weekPct } from './accounts'
 
 /**
  * O orquestrador decide, por tarefa: qual agente (Claude conta a/b ou OpenCode), que modelo e esforço.
  * Qualidade: a rubrica de tiers do api-router (uma chamada curta ao haiku, com heurística se falhar).
- * Tokens: a conta com mais folga; perto do limite desce um tier; com as duas cheias, OpenCode.
+ * Tokens: a conta com mais folga; perto do limite desce um tier; com todas acima do limite de troca, OpenCode.
  */
 
 const TIERS: Record<Tier, { model: string; effort: Effort }> = {
@@ -42,10 +42,6 @@ const RUBRIC = [
 
 /** Conta perto do limite: a partir daqui o orquestrador economiza. */
 const TIGHT = 80
-/** Conta praticamente cheia: não recebe tarefa nova. */
-const FULL = 97
-/** As duas contas acima disto e o OpenCode disponível: vai para o OpenCode. */
-const OFFLOAD = 90
 
 export function parseTier(reply: string): Tier | null {
   const w = reply.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/^[`"'*\s]+|[`"'*.\s]+$/g, '')
@@ -76,15 +72,15 @@ async function classify(text: string, account: Account, cwd: string): Promise<Ti
   return r.code === 0 ? parseTier(r.stdout) : null
 }
 
-/** `!haiku`, `!sonnet`, `!opus`, `!opencode`, `!a`, `!b` no início forçam a escolha. */
-export function parseForce(text: string): { text: string; model?: string; agent?: 'opencode'; account?: Account } {
+/** `!haiku`, `!sonnet`, `!opus`, `!opencode`, `!a`, `!b` (ou o id de outra conta listada) no início forçam a escolha. */
+export function parseForce(text: string, accounts: Account[] = ['a', 'b']): { text: string; model?: string; agent?: 'opencode'; account?: Account } {
   const out: { text: string; model?: string; agent?: 'opencode'; account?: Account } = { text }
   for (;;) {
-    const m = /^\s*!(haiku|sonnet|opus|fable|opencode|a|b)(?=\s|$)\s*/i.exec(out.text)
-    if (!m) return out
-    const w = m[1]!.toLowerCase()
+    const m = /^\s*!([a-z0-9]+)(?=\s|$)\s*/i.exec(out.text)
+    const w = m?.[1]?.toLowerCase()
+    if (!m || !w || !['haiku', 'sonnet', 'opus', 'fable', 'opencode', ...accounts].includes(w)) return out
     if (w === 'opencode') out.agent = 'opencode'
-    else if (w === 'a' || w === 'b') out.account = w
+    else if (accounts.includes(w)) out.account = w
     else out.model = w
     out.text = out.text.slice(m[0].length)
   }
@@ -96,13 +92,16 @@ export interface PlanInput {
   accounts: AccountInfo[]
   preferred: Account
   hasOpencode: boolean
+  /** % semanal a partir da qual a conta não recebe tarefa nova (prefs.autoSwitchAt). */
+  switchAt: number
 }
 
 export async function plan(input: PlanInput): Promise<Plan & { prompt: string }> {
-  const force = parseForce(input.text)
+  const force = parseForce(input.text, input.accounts.map(a => a.id))
   const reasons: string[] = []
   const usable = input.accounts.filter(a => a.loggedIn)
-  const pct = (a: AccountInfo): number => a.limit?.percent ?? 0
+  const pct = (a: AccountInfo): number => weekPct(a.limit)
+  const full = (a: AccountInfo): boolean => overLimit(a.limit, input.switchAt)
   const name = (id: Account): string => {
     const e = input.accounts.find(x => x.id === id)?.email
     return e ? `${id} (${e})` : id
@@ -118,21 +117,22 @@ export async function plan(input: PlanInput): Promise<Plan & { prompt: string }>
     account = force.account
     reasons.push(`!${account}`)
   } else {
-    const sorted = [...usable].sort((x, y) => pct(x) - pct(y) || (x.id === input.preferred ? -1 : 1))
+    // abaixo do limite de troca primeiro; entre elas a com menos uso semanal (empate: a preferida)
+    const sorted = [...usable].sort((x, y) => Number(full(x)) - Number(full(y)) || pct(x) - pct(y) || (x.id === input.preferred ? -1 : y.id === input.preferred ? 1 : 0))
     const best = sorted[0]
     if (!best) {
-      reasons.push('nenhuma conta logada: usando a conta a (faça /login no terminal)')
-      account = 'a'
+      account = input.preferred
+      reasons.push(`nenhuma conta logada: usando a conta ${account} (faça /login no terminal)`)
     } else {
       account = best.id
-      if (pct(best) >= OFFLOAD && input.hasOpencode) {
-        reasons.push(`contas cheias (melhor: ${best.id} em ${Math.round(pct(best))}%): OpenCode`)
+      if (full(best) && input.hasOpencode) {
+        reasons.push(`contas acima de ${input.switchAt}% (melhor: ${best.id} em ${Math.round(pct(best))}%): OpenCode`)
         return { tier: 'padrao', agent: 'opencode', reasons, prompt: force.text }
       }
       const pref = usable.find(a => a.id === input.preferred)
-      if (account !== input.preferred && pref) reasons.push(`conta ${name(account)} com ${Math.round(pct(best))}% tem mais folga que a ${name(input.preferred)} com ${Math.round(pct(pref))}%`)
-      else reasons.push(`conta ${name(account)}: ${Math.round(pct(best))}% usado`)
-      if (pct(best) >= FULL) reasons.push('atenção: limite quase cheio, o cockpit troca de conta sozinho')
+      if (account !== input.preferred && pref) reasons.push(`conta ${name(account)} com ${Math.round(pct(best))}% na semana tem mais folga que a ${name(input.preferred)} com ${Math.round(pct(pref))}%`)
+      else reasons.push(`conta ${name(account)}: ${Math.round(pct(best))}% da semana usado`)
+      if (full(best)) reasons.push(`atenção: todas as contas acima de ${input.switchAt}% da semana`)
     }
   }
 

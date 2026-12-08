@@ -14,6 +14,8 @@ const api = {
   saveState: (s: AppState): void => ipcRenderer.send('state:save', s),
   env: (): Promise<Environment> => ipcRenderer.invoke('env:get'),
   syncSkills: (): Promise<SkillsState> => ipcRenderer.invoke('skills:sync'),
+  /** Cria a pasta de login de uma conta nova; o renderer põe na lista e abre o terminal do /login. */
+  addAccount: (): Promise<{ id: Account; dir: string }> => ipcRenderer.invoke('account:add'),
   open: (spec: TermSpec, cwd: string, cols: number, rows: number, restore: boolean): Promise<void> => ipcRenderer.invoke('term:open', spec, cwd, cols, rows, restore),
   reopen: (spec: TermSpec, cwd: string, cols: number, rows: number): Promise<void> => ipcRenderer.invoke('term:reopen', spec, cwd, cols, rows),
   write: (id: string, data: string): void => ipcRenderer.send('term:write', id, data),

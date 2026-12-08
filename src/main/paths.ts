@@ -13,8 +13,9 @@ export const IMAGES_DIR = join(SC_HOME, 'images')
 mkdirSync(IMAGES_DIR, { recursive: true })
 export const STATE_FILE = join(SC_HOME, 'state.json')
 
-/** Pasta de login de cada conta do Claude: a = a de sempre, b = ~/.claude-b. */
-export const claudeConfigDir = (a: Account): string => (a === 'a' ? join(homedir(), '.claude') : join(homedir(), `.claude-${a}`))
+/** Pasta de login de cada conta do Claude: a = a de sempre, b = ~/.claude-b, as novas em SC_HOME/accounts/<id>. */
+export const claudeConfigDir = (a: Account): string =>
+  a === 'a' ? join(homedir(), '.claude') : a === 'b' ? join(homedir(), '.claude-b') : join(SC_HOME, 'accounts', a)
 
 /** O plugin cockpit embutido (router, compactação, advisor, limites). */
 export const cockpitDir = (): string =>

@@ -177,16 +177,32 @@ async function applyTheme($: Parameters<typeof refreshMeter>[0] & { store: { set
 }
 
 // ── Conta: grava o uso desta conta e pede ao launcher para trocar quando o limite enche ──
+// Qualquer limite (5h ou semana) aqui = cheio. O semanal troca antes, na % escolhida no sClaude
+// (SCLAUDE_SWITCH_AT ao abrir; `switchAt` pela ponte quando muda). Fora do sClaude vale 97.
 const SWITCH_AT = 97
+let weeklyAt = SWITCH_AT
 let switchAsked = false
 async function maybeSwitch($: { env: { get: (n: string) => Promise<string | undefined> }; fs: { read: (p: string) => Promise<string>; write: (p: string, d: string) => Promise<unknown> }; session: { id: () => Promise<string>; root: () => Promise<string> }; ui: { toast: (t: string, o?: { timeoutMs?: number }) => void }; clock: { now: () => Promise<number> } }, limits: readonly Limit[]) {
   const home = await $.env.get('SUPER_CLAUDE_HOME').catch(() => undefined)
   const acct = await $.env.get('SUPER_CLAUDE_ACCOUNT').catch(() => undefined)
   if (!home || !acct || limits.length === 0) return
   const worst = limits.reduce((a, b) => (b.percentUsed > a.percentUsed ? b : a))
+  const week = limits.find(l => l.kind === 'seven_day')
   const now = await $.clock.now()
-  await $.fs.write(`${home}/limits-${acct}.json`, JSON.stringify({ percent: worst.percentUsed, resetsAt: worst.resetsAt ?? null, at: now })).catch(() => undefined)
-  if ((await $.env.get('SUPER_CLAUDE_AUTO').catch(() => undefined)) !== '1' || switchAsked || worst.percentUsed < SWITCH_AT) return
+  await $.fs
+    .write(`${home}/limits-${acct}.json`, JSON.stringify({ percent: worst.percentUsed, resetsAt: worst.resetsAt ?? null, at: now, weekly: week?.percentUsed, weeklyResetsAt: week?.resetsAt ?? null }))
+    .catch(() => undefined)
+  const full = worst.percentUsed >= SWITCH_AT || (week?.percentUsed ?? 0) >= weeklyAt
+  if ((await $.env.get('SUPER_CLAUDE_AUTO').catch(() => undefined)) !== '1' || switchAsked || !full) return
+  const sid = await $.session.id()
+  const cwd = await $.session.root()
+  // dentro do sClaude cada terminal tem seu arquivo e o sClaude escolhe a conta (e avisa no painel de atividade)
+  const term = await $.env.get('SCLAUDE_TERM_ID').catch(() => undefined)
+  if (term) {
+    switchAsked = true
+    await $.fs.write(`${home}/switch-${term}`, `${sid}\n${cwd}\n`)
+    return
+  }
   // a outra conta tem folga? (sem registro = nunca usada neste launcher: tenta)
   const other = acct === 'a' ? 'b' : 'a'
   try {
@@ -201,11 +217,8 @@ async function maybeSwitch($: { env: { get: (n: string) => Promise<string | unde
     /* sem leitura da outra conta */
   }
   switchAsked = true
-  const sid = await $.session.id()
-  const cwd = await $.session.root()
-  // dentro do sClaude cada terminal tem seu arquivo; no launcher, um só
-  const term = await $.env.get('SCLAUDE_TERM_ID').catch(() => undefined)
-  await $.fs.write(term ? `${home}/switch-${term}` : `${home}/switch`, `${sid}\n${cwd}\n`)
+  // no launcher, um arquivo só
+  await $.fs.write(`${home}/switch`, `${sid}\n${cwd}\n`)
   $.ui.toast(`Limite da conta ${acct} em ${Math.round(worst.percentUsed)}%: trocando para a conta ${other} e continuando a conversa…`, { timeoutMs: 15000 })
 }
 
@@ -320,6 +333,8 @@ export const register: Register = on => {
     if ((await $.env.get('SCLAUDE_ROUTER').catch(() => undefined)) === 'off') await update($, routerOn, () => false)
     const savedAuto = await $.store.get('cockpit.autoCompactTokens')
     if (typeof savedAuto === 'number') autoAt = savedAuto
+    const envAt = Number(await $.env.get('SCLAUDE_SWITCH_AT').catch(() => undefined))
+    if (envAt >= 1 && envAt <= 100) weeklyAt = envAt
 
     // ── Ponte com o sClaude: estado num arquivo por terminal; pedidos num arquivo de controle ──
     const home = await $.env.get('SUPER_CLAUDE_HOME').catch(() => undefined)
@@ -351,7 +366,7 @@ export const register: Register = on => {
     const bridge = async () => {
       if (home && term) {
         const ctlPath = `${home}/cockpit-ctl-${term}.json`
-        type Ctl = { routerOn?: boolean; autoCompactAt?: number; compact?: boolean; submit?: string[]; clearQueue?: boolean; hold?: boolean }
+        type Ctl = { routerOn?: boolean; autoCompactAt?: number; compact?: boolean; submit?: string[]; clearQueue?: boolean; hold?: boolean; switchAt?: number }
         const ctl: Ctl | null = await $.fs
           .read(ctlPath)
           .then(async text => {
@@ -370,6 +385,7 @@ export const register: Register = on => {
           await $.store.set('cockpit.autoCompactTokens', autoAt)
         }
         if (ctl && typeof ctl.hold === 'boolean') hold = ctl.hold
+        if (ctl && typeof ctl.switchAt === 'number' && ctl.switchAt >= 1 && ctl.switchAt <= 100) weeklyAt = ctl.switchAt
         if (ctl?.clearQueue) queued.length = 0
         if (ctl?.submit?.length) queued.push(...ctl.submit.filter(t => typeof t === 'string' && t.trim() !== ''))
         if (ctl?.compact) await compactNow('pedido no sClaude', false)

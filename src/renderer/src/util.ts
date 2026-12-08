@@ -1,4 +1,5 @@
 import type { Theme } from '../../shared/themes'
+import type { AppState, LimitInfo } from '../../shared/types'
 
 export const newId = (): string => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
@@ -28,7 +29,16 @@ export function xtermTheme(t: Theme): Record<string, string> {
   }
 }
 
-/** Nome de cada conta para mostrar (e-mail sem domínio); o App preenche quando lê o ambiente. */
+/** Contas listadas (estado antigo sem lista: a e b). */
+export const accountList = (s: AppState): { id: string; label?: string }[] => s.accounts ?? [{ id: 'a' }, { id: 'b' }]
+
+/** Limite de troca de conta (% da semana). */
+export const switchAt = (s: AppState): number => s.prefs?.autoSwitchAt ?? 90
+
+/** % semanal (registro antigo sem o semanal: o pior limite). */
+export const weekPct = (l: LimitInfo | undefined): number => Math.round(l ? (l.weekly ?? l.percent) : 0)
+
+/** Nome de cada conta para mostrar (apelido ou e-mail sem domínio); o App preenche a cada render. */
 export const accountNames: Partial<Record<string, string>> = {}
 export const accountLabel = (a: string | undefined): string => {
   const id = a ?? 'a'

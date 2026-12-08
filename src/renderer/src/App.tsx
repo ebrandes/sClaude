@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, AppState, Environment, Project, TermSpec } from '../../shared/types'
 import { themeByName } from '../../shared/themes'
+import { AccountPick, AccountsModal } from './components/Accounts'
 import { ActivityButton } from './components/Activity'
 import { Annotator } from './components/Annotator'
 import { CockpitButton, CockpitPanel } from './components/Cockpit'
@@ -11,7 +12,7 @@ import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setTermTheme, useStatuses, writeInput } from './termhost'
-import { accountLabel, accountNames, applyTheme, basename, newId, quotePath } from './util'
+import { accountLabel, accountList, accountNames, applyTheme, basename, newId, quotePath } from './util'
 
 const isMac = window.sc.platform === 'darwin'
 /** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
@@ -27,9 +28,13 @@ export function App() {
   const [activeTerm, setActiveTerm] = useState<string | null>(null)
   const [maxed, setMaxed] = useState<string | null>(null)
   const [newTask, setNewTask] = useState(false)
+  const [accounts, setAccounts] = useState(false)
   const [annot, setAnnot] = useState<{ termId: string; src: string } | null>(null)
   const restored = useRef(new Set<string>())
   const statuses = useStatuses()
+
+  // contas, CLIs, skills: a cada 30 s e logo depois de mexer nas contas
+  const refreshEnv = useCallback((): void => void window.sc.env().then(setEnv), [])
 
   // ── carga inicial ──
   useEffect(() => {
@@ -37,19 +42,14 @@ export function App() {
       for (const p of s.projects) for (const t of p.terms) restored.current.add(t.id)
       setState(s)
     })
-    const refresh = (): void =>
-      void window.sc.env().then(e => {
-        for (const a of e.accounts) if (a.email) accountNames[a.id] = a.email.split('@')[0]
-        setEnv(e)
-      })
-    refresh()
-    const iv = setInterval(refresh, 30_000)
+    refreshEnv()
+    const iv = setInterval(refreshEnv, 30_000)
     const offSkills = window.sc.onSkills(skills => setEnv(e => (e ? { ...e, skills } : e)))
     return () => {
       clearInterval(iv)
       offSkills()
     }
-  }, [])
+  }, [refreshEnv])
 
   const update = useCallback((fn: (s: AppState) => AppState) => {
     setState(s => {
@@ -141,13 +141,15 @@ export function App() {
     })
   }
 
-  const login = (what: Account | 'opencode'): void => {
+  /** Terminal separado para o login (o próprio Claude pede; o sClaude não toca em senha). Sem pasta aberta: false. */
+  const login = (what: Account | 'opencode'): boolean => {
     if (!state?.activeProject) {
-      alert('Abra uma pasta primeiro.')
-      return
+      if (what === 'opencode') alert('Abra uma pasta primeiro.')
+      return false
     }
     if (what === 'opencode') openTerm({ id: newId(), title: 'login opencode', agent: 'shell', prompt: 'opencode auth login' })
-    else openTerm({ id: newId(), title: `login conta ${what}`, agent: 'claude', account: what, sessionId: crypto.randomUUID(), why: ['o Claude pede o login na primeira vez; depois use /login para trocar'] })
+    else openTerm({ id: newId(), title: `login conta ${what}`, agent: 'claude', account: what, sessionId: crypto.randomUUID(), why: [`conta ${what}: o Claude pede o login na primeira vez; para outro usuário rode /login`] })
+    return true
   }
 
   // ── atalhos ──
@@ -200,6 +202,11 @@ export function App() {
   }
 
   if (!state) return null
+  // nome de cada conta nos rótulos: apelido, senão o e-mail sem domínio
+  for (const a of accountList(state)) {
+    const mail = env?.accounts.find(x => x.id === a.id)?.email
+    accountNames[a.id] = a.label || mail?.split('@')[0]
+  }
 
   const tabs = (state.view ?? 'tabs') === 'tabs'
   /** Nas abas: o terminal ativo se for desta pasta, senão o primeiro. */
@@ -268,6 +275,7 @@ export function App() {
           onTheme={name => update(s => ({ ...s, theme: name }))}
           onPreferred={a => update(s => ({ ...s, account: a }))}
           onLogin={login}
+          onAccounts={() => setAccounts(true)}
           onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
         />
         <main className="main">
@@ -356,6 +364,7 @@ export function App() {
           {act?.why?.length ? <span className="muted"> · {act.why.join(' · ')}</span> : null}
         </span>
         <span className="grow" />
+        <AccountPick state={state} env={env} onPick={a => update(s => ({ ...s, account: a }))} onManage={() => setAccounts(true)} />
         <span className="muted">{project ? `${project.name} · ${act ? (act.agent === 'claude' ? accountLabel(act.account) + (act.model ? ` · ${act.model}` : '') : act.agent) : '-'}` : isMac ? '⌘T nova tarefa · ⌘O pasta' : 'ctrl+shift+t nova tarefa · ctrl+shift+o pasta'}</span>
       </footer>
       {newTask && project && (
@@ -374,6 +383,7 @@ export function App() {
           onCancel={() => setNewTask(false)}
         />
       )}
+      {accounts && <AccountsModal state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccounts(false)} />}
       {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
     </div>
   )

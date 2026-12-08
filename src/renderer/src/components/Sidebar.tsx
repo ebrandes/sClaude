@@ -4,6 +4,8 @@ import { THEMES } from '../../../shared/themes'
 import { useStatuses } from '../termhost'
 import { Dot } from './TermPane'
 import { Editable } from './Editable'
+import { sameLogin } from './Accounts'
+import { accountList, switchAt, weekPct } from '../util'
 
 function ago(ms?: number): string {
   if (!ms) return 'nunca'
@@ -32,6 +34,7 @@ export function Sidebar(props: {
   onTheme: (name: string) => void
   onPreferred: (a: Account) => void
   onLogin: (what: Account | 'opencode') => void
+  onAccounts: () => void
   onSyncSkills: () => void
 }) {
   const statuses = useStatuses()
@@ -108,23 +111,32 @@ export function Sidebar(props: {
 
       <div className="side-label">
         <span>contas</span>
+        <button className="mini" title="Contas: adicionar, remover, apelido, limite de troca" onClick={props.onAccounts}>
+          +
+        </button>
       </div>
       <div className="accts">
         {(env?.accounts ?? []).map(a => {
-          const pct = Math.round(a.limit?.percent ?? 0)
+          const pct = weekPct(a.limit)
+          const at = switchAt(state)
+          const label = accountList(state).find(x => x.id === a.id)?.label
+          const dup = sameLogin(env, a.id)
           return (
-            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title={`${a.email ?? ''}\nconta preferida para terminais novos; o orquestrador ainda escolhe a com mais folga`}>
+            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nconta preferida para terminais novos; o orquestrador ainda escolhe a com mais folga`}>
               <span className="acct-id">{a.id}</span>
               <span className="acct-main">
-                <span className="acct-mail">{a.loggedIn ? (a.email ?? 'logada') : 'sem login'}</span>
+                <span className="acct-mail">
+                  {a.loggedIn ? [label, a.email ?? 'logada'].filter(Boolean).join(' · ') : 'sem login'}
+                  {dup && <span className="acct-dup"> = {dup}</span>}
+                </span>
                 {a.loggedIn && (
                   <span className="bar">
-                    <i style={{ width: `${pct}%`, background: pct >= 90 ? 'var(--bad)' : pct >= 80 ? 'var(--warn)' : 'var(--accent2)' }} />
+                    <i style={{ width: `${pct}%`, background: pct >= at ? 'var(--bad)' : pct >= at - 10 ? 'var(--warn)' : 'var(--accent2)' }} />
                   </span>
                 )}
               </span>
               {a.loggedIn ? (
-                <span className="pct" title={`uso do limite${resetIn(a.limit?.resetsAt)}`}>
+                <span className="pct" title={`uso da semana${resetIn(a.limit?.weeklyResetsAt ?? a.limit?.resetsAt)}`}>
                   {a.limit ? `${pct}%` : '--'}
                 </span>
               ) : (

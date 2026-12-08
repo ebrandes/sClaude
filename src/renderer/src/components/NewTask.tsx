@@ -91,7 +91,7 @@ export function NewTask(props: {
         <textarea
           ref={ta}
           rows={4}
-          placeholder={'O que fazer? (vazio = terminal livre)\n!opus, !haiku, !opencode, !a, !b no início forçam a escolha'}
+          placeholder={'O que fazer? (vazio = terminal livre)\n!opus, !haiku, !opencode, !a, !b (id da conta) no início forçam a escolha'}
           value={text}
           onChange={e => {
             setText(e.target.value)
@@ -129,9 +129,9 @@ export function NewTask(props: {
               {plan.agent === 'claude' && (
                 <>
                   <select value={plan.account} onChange={e => patch({ account: e.target.value as Account })}>
-                    {(['a', 'b'] as Account[]).map(a => (
+                    {(props.env?.accounts.map(x => x.id) ?? ['a', 'b']).map(a => (
                       <option key={a} value={a}>
-                        {props.env?.accounts.find(x => x.id === a)?.email ?? `conta ${a}`}
+                        {a} · {props.env?.accounts.find(x => x.id === a)?.email ?? `conta ${a}`}
                         {loggedIn(a) ? '' : ' (sem login)'}
                       </option>
                     ))}
