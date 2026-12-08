@@ -197,6 +197,15 @@ function create(spec: TermSpec): Host {
     allowProposedApi: true,
     scrollback: 10000,
     macOptionIsMeta: true,
+    // Links (OSC 8) do Claude: o padrão do xterm pergunta com confirm() e abre com window.open,
+    // que dá erro no Electron. Abre direto no navegador padrão (o main só aceita http/https).
+    linkHandler: {
+      allowNonHttpProtocols: false,
+      activate: (ev, text) => {
+        if (ev.type === 'click' && ev.button !== 0) return
+        void window.sc.openUrl(text)
+      }
+    },
     theme: theme ? xtermTheme(theme) : undefined
   })
   const fit = new FitAddon()
