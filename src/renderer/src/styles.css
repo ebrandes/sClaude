@@ -47,8 +47,8 @@ button.ico:hover { color: var(--text); }
 .proj-name { flex: 1; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .proj-row.on .proj-name { color: var(--text); }
 .proj-row:not(.on) .proj-name { color: color-mix(in srgb, var(--text) 82%, var(--muted)); }
-/* algum terminal da pasta trabalhando */
-.proj-row.busy .proj-name { color: var(--warn); }
+/* algum terminal da pasta esperando você (mesma cor do ponto "esperando") */
+.proj-row.ask .proj-name { color: var(--warn); }
 .proj-row .x { visibility: hidden; }
 .proj-row:hover .x { visibility: visible; }
 .term-row { padding-left: 24px; color: var(--muted); }

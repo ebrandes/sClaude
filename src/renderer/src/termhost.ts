@@ -335,6 +335,8 @@ export function attach(spec: TermSpec, cwd: string, container: HTMLElement, rest
     h.term.textarea?.addEventListener('focus', () => {
       h!.caret.classList.remove('blur')
       onUsed?.(spec.id)
+      // "terminou" vale até você voltar ao terminal; depois disso é só "pronto"
+      if (status.get(spec.id) === 'done') setStatus(spec.id, 'idle')
     })
     h.term.textarea?.addEventListener('blur', () => h!.caret.classList.add('blur'))
   }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Account, AgentKind, AppState, Environment, Project, TermSpec } from '../../../shared/types'
+import type { Account, AgentKind, AppState, Environment, Project, TermSpec, TermStatus } from '../../../shared/types'
 import { THEMES } from '../../../shared/themes'
 import { useStatuses } from '../termhost'
 import { Dot } from './TermPane'
@@ -117,6 +117,18 @@ export function Sidebar(props: {
   const rows = (p: Project): TermSpec[] => {
     const l = p.terms.filter(t => !t.archived && (!favOnly || t.fav))
     return [...l.filter(t => t.fav), ...l.filter(t => !t.fav)]
+  }
+  /**
+   * Estado da pasta, pelo terminal que mais pede atenção: esperando você > trabalhando > terminou.
+   * "Terminou" do terminal aberto agora não conta (você já está vendo).
+   */
+  const projStatus = (p: Project): TermStatus | undefined => {
+    const live = p.terms.filter(t => !t.archived)
+    const has = (s: TermStatus, skipActive = false): boolean => live.some(t => statuses.get(t.id) === s && !(skipActive && t.id === props.activeTerm))
+    if (has('waiting')) return 'waiting'
+    if (has('working')) return 'working'
+    if (has('done', true)) return 'done'
+    return undefined
   }
   const now = Date.now()
   const frequent = state.projects
@@ -246,7 +258,7 @@ export function Sidebar(props: {
         )}
         {state.projects.map(p => (
           <div key={p.id} className="proj">
-            <div className={`proj-row ${p.id === state.activeProject ? 'on' : ''} ${p.terms.some(t => statuses.get(t.id) === 'working') ? 'busy' : ''}`} onClick={() => props.onSelectProject(p.id)} title={p.path}>
+            <div className={`proj-row ${p.id === state.activeProject ? 'on' : ''} ${projStatus(p) === 'waiting' ? 'ask' : ''}`} onClick={() => props.onSelectProject(p.id)} title={p.path}>
               <span
                 className="tri"
                 onClick={e => {
@@ -257,6 +269,7 @@ export function Sidebar(props: {
                 {isOpen(p) ? '▾' : '▸'}
               </span>
               <Editable className="proj-name" value={p.name} onSave={v => props.onRenameProject(p.id, v)} />
+              {projStatus(p) && <Dot s={projStatus(p)} />}
               <button
                 className={`mini globe ${p.url ? 'has' : ''}`}
                 title={p.url ? `${p.url}\nclique: abrir · clique direito: editar` : 'Site do projeto: definir'}
