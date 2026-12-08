@@ -374,7 +374,7 @@ export function Sidebar(props: {
           const label = accountList(state).find(x => x.id === a.id)?.label
           const dup = sameLogin(env, a.id)
           return (
-            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nconta preferida para terminais novos; o orquestrador ainda escolhe a com mais folga`}>
+            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nconta preferida para terminais novos; acima do limite de troca, o terminal novo vai para uma com folga`}>
               <span className="acct-id">{a.id}</span>
               <span className="acct-main">
                 <span className="acct-mail">

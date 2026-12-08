@@ -167,3 +167,15 @@ export function limitOf(a: Account): LimitInfo | undefined {
   const list = accountIds().includes(a) ? accountIds() : [...accountIds(), a]
   return limitsByAccount(list, new Map(list.map(id => [id, accountEmail(id)] as const))).get(a)
 }
+
+/**
+ * Conta de um Claude novo: a preferida, a menos que esteja no limite de troca da semana; aí a com
+ * folga (freeAccount). Sem nenhuma com folga, fica a preferida. `why` vai para a barra de estado.
+ */
+export function pickAccount(preferred: Account, at: number): { account: Account; why: string } {
+  const used = Math.round(weekPct(limitOf(preferred)))
+  if (!overLimit(limitOf(preferred), at)) return { account: preferred, why: `conta ${preferred} (preferida): ${used}% da semana` }
+  const to = freeAccount(preferred, at)
+  if (!to) return { account: preferred, why: `conta ${preferred} em ${used}% da semana e nenhuma outra com folga` }
+  return { account: to.id, why: `conta ${to.id} (${Math.round(to.weekly)}% da semana): a preferida ${preferred} está em ${used}%` }
+}

@@ -2,7 +2,6 @@
 export type AgentKind = 'claude' | 'opencode' | 'shell'
 /** Id de uma conta do Claude: 'a' e 'b' são as de sempre; as novas ganham c, d… (pasta em SC_HOME/accounts). */
 export type Account = string
-export type Tier = 'leve' | 'padrao' | 'pesado'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
 
 /** Estado visível de um terminal: o ponto ao lado do nome. */
@@ -15,13 +14,13 @@ export interface TermSpec {
   account?: Account
   model?: string
   effort?: Effort
-  /** Primeira mensagem (Nova tarefa). Vai como argumento, não digitada. */
+  /** Primeira mensagem. Vai como argumento, não digitada (no shell: comando digitado ao abrir). */
   prompt?: string
   /** Conversa do Claude deste terminal (UUID): reabrir o app continua de onde parou. */
   sessionId?: string
-  /** Por que o orquestrador escolheu assim (mostrado no cabeçalho). */
+  /** Por que abriu assim (ex.: qual conta), mostrado na barra de estado. */
   why?: string[]
-  /** Modelo escolhido à mão (!opus, ajuste no modal): o router do cockpit não troca por mensagem. */
+  /** Modelo escolhido à mão: o router do cockpit não troca por mensagem. */
   pinned?: boolean
   /** Fixado pelo usuário (estrela; filtro "só fixados"). */
   fav?: boolean
@@ -46,9 +45,14 @@ export interface Prefs {
   favOnly?: boolean
   /** Troca de conta sozinha ao passar desta % do limite semanal (padrão 90). */
   autoSwitchAt?: number
+  /** Atalho de segurar para ditar: Ctrl+Alt (padrão) ou Ctrl+Win (Ctrl+⌘ no Mac). */
   voiceKey?: 'ctrl+alt' | 'ctrl+win'
-  /** Enter depois de transcrever. */
+  /** Enter depois de transcrever (Shift ao soltar inverte). */
   voiceEnter?: boolean
+  /** Idioma do ditado (antes ficava no localStorage). */
+  voiceLang?: VoiceLang
+  /** Ditado em qualquer app (bandeja): atalho global liga/desliga a gravação e cola o texto. */
+  dictateAnywhere?: boolean
   cursor?: 'bar' | 'block' | 'underline'
   /** Painel lateral do cockpit (direita) aberto. */
   cockpitPanel?: boolean
@@ -115,19 +119,6 @@ export interface Environment {
   hasOpencode: boolean
   opencodeLoggedIn: boolean
   skills: { count: number; updatedAt?: number; error?: string }
-}
-
-/** O que o orquestrador decidiu para uma tarefa, e por quê. */
-export interface Plan {
-  tier: Tier
-  agent: AgentKind
-  account?: Account
-  model?: string
-  effort?: Effort
-  reasons: string[]
-  /** Terminais do projeto e, se servir, um Claude parado para receber a tarefa (id). */
-  overview?: TermOverview[]
-  reuse?: string
 }
 
 /** O que o plugin cockpit conta de um terminal do Claude (ver main/cockpit.ts). */
@@ -215,18 +206,6 @@ export interface NetState {
   online: boolean
   /** Última verificação (ms). */
   at: number
-}
-
-/** Um terminal do projeto, como o orquestrador o vê antes de decidir. */
-export interface TermOverview {
-  id: string
-  title: string
-  agent: AgentKind
-  model?: string
-  account?: Account
-  status: TermStatus
-  /** Tokens de contexto (snapshot do cockpit), se houver. */
-  ctxTokens?: number
 }
 
 /** Voz: se dá para transcrever aqui e, se não, por quê. */

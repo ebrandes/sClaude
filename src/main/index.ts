@@ -1,16 +1,16 @@
-import { BrowserWindow, Notification, app, dialog, ipcMain, powerSaveBlocker, shell } from 'electron'
+import { BrowserWindow, Notification, app, dialog, globalShortcut, ipcMain, powerSaveBlocker, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ActivityItem, AppState, CockpitCtl, Environment, NetState, Plan, Project, TermEvent, TermOverview, TermSpec, TranscribeOpts } from '../shared/types'
+import type { ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
-import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, overLimit, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
+import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
+import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase } from './dictate'
 import { which } from './exec'
 import { pruneImages, saveImage } from './images'
 import { checkNet, isOnline, markOffline, netState, watchNet } from './net'
-import { plan } from './orchestrator'
 import { log } from './paths'
 import { flushState, loadState, saveState } from './projects'
 import { Terms } from './pty'
@@ -149,34 +149,6 @@ function deliverScheduled(): void {
   }
 }
 
-/** Contexto acima disto: melhor um terminal novo do que mandar mais uma tarefa para o mesmo. */
-const REUSE_MAX_CTX = 120_000
-
-/** Terminais abertos do projeto, como o orquestrador os vê (estado, modelo, contexto). */
-function overview(p: Project): TermOverview[] {
-  return p.terms
-    .filter(t => terms.has(t.id))
-    .map(t => {
-      const c = t.agent === 'claude' ? readCockpit(t.id) : null
-      return { id: t.id, title: t.title, agent: t.agent, model: c?.model || t.model, account: t.account, status: terms.statusOf(t.id) ?? 'exited', ctxTokens: c?.meter.ctxTokens }
-    })
-}
-
-/**
- * Um Claude parado do mesmo projeto que serve para a tarefa: modelo do tier do plano, contexto
- * abaixo de ~120k, sem turno nem fila. Entre vários, o que terminou por último (continuação provável).
- */
-function reuseFor(plan: Plan & { prompt: string }, p: Project): string | undefined {
-  const want = plan.model
-  if (plan.agent !== 'claude' || !want || !plan.prompt.trim()) return undefined
-  const ok = p.terms
-    .filter(t => t.agent === 'claude' && terms.has(t.id) && (terms.statusOf(t.id) === 'idle' || terms.statusOf(t.id) === 'done'))
-    .map(t => ({ t, c: readCockpit(t.id) }))
-    .filter(({ t, c }) => c && Date.now() - c.at < 10_000 && !c.busy && !c.queued?.length && (c.model || t.model || '').includes(want) && (c.meter.ctxTokens ?? 0) < REUSE_MAX_CTX)
-    .sort((x, y) => (y.c?.doneAt ?? 0) - (x.c?.doneAt ?? 0))
-  return ok[0]?.t.id
-}
-
 /** Conexão mudou: cartão na atividade e a fila de cada Claude espera (ou volta a enviar). */
 function onNet(s: NetState, prev: NetState | null): void {
   send('net:state', s)
@@ -286,6 +258,7 @@ function ipc(): void {
     state = s
     saveState(s)
     setAccountIds(s.accounts)
+    setDictate(!!s.prefs?.dictateAnywhere)
     const at = switchAtPref()
     setSwitchAt(s.prefs?.autoSwitchAt)
     // limite de troca mudou: vale já para os Claudes abertos (pela ponte do cockpit)
@@ -315,12 +288,8 @@ function ipc(): void {
     clearStatus(id)
     keepAwake({ id, status: 'exited' })
   })
-  ipcMain.handle('plan', async (_e, text: string, cwd: string, projectId?: string) => {
-    const env = await environment()
-    const p = await plan({ text, cwd, accounts: env.accounts, preferred: state.account, hasOpencode: env.hasOpencode, switchAt: switchAtPref() })
-    const proj = state.projects.find(x => x.id === projectId)
-    return proj ? { ...p, overview: overview(proj), reuse: reuseFor(p, proj) } : p
-  })
+  // Claude novo: conta preferida, ou outra com folga se a preferida passou do limite semanal
+  ipcMain.handle('account:pick', () => pickAccount(state.account, switchAtPref()))
   // links do terminal e site do projeto: só http/https vão para o navegador padrão
   ipcMain.handle('url:open', (_e, url: string) => {
     let u: URL
@@ -343,6 +312,9 @@ function ipc(): void {
   ipcMain.on('net:check', () => void checkNet())
   ipcMain.handle('voice:info', () => voiceInfo())
   ipcMain.handle('voice:transcribe', (_e, wav: string, opts: TranscribeOpts) => transcribe(wav, opts))
+  // ditado em qualquer app: o renderer grava e transcreve; aqui a bandeja mostra o estado e o texto é colado
+  ipcMain.on('dictate:state', (_e, p: DictatePhase, err?: string) => setDictatePhase(p, err))
+  ipcMain.handle('dictate:paste', (_e, text: string) => pasteText(String(text)))
   ipcMain.handle('folder:pick', async () => {
     if (!win) return null
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] })
@@ -364,6 +336,16 @@ app.whenReady().then(() => {
   setTimeout(() => void warmVoice(), 4000)
   ipc()
   createWindow()
+  initTray({
+    toggle: () => send('dictate:toggle', null),
+    // a preferência é do renderer (dono do state.json); ele grava e o state:save liga o atalho
+    setPref: on => send('prefs:patch', { dictateAnywhere: on }),
+    show: () => {
+      win?.show()
+      win?.focus()
+    }
+  })
+  setDictate(!!state.prefs?.dictateAnywhere)
   pruneImages()
   setInterval(pollCockpits, 3000)
   setInterval(deliverScheduled, 15_000)
@@ -375,6 +357,7 @@ app.whenReady().then(() => {
   })
 })
 
+app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', () => {
   flushState()
   terms.dispose()

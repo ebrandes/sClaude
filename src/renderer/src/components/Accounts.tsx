@@ -167,7 +167,7 @@ export function AccountsModal(props: {
             onBlur={commitAt}
             onKeyDown={e => e.key === 'Enter' && commitAt()}
           />
-          % da semana <span className="muted">(o orquestrador evita a conta; terminal aberto troca e reabrir vai para uma com folga)</span>
+          % da semana <span className="muted">(Claude novo evita a conta; terminal aberto troca e reabrir vai para uma com folga)</span>
         </label>
         {msg && <div className="acc-warn">{msg}</div>}
         <div className="modal-foot">

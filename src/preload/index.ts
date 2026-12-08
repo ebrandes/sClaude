@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { Account, ActivityItem, AppState, CockpitCtl, CockpitState, Environment, NetState, Plan, TermEvent, TermProgress, TermSpec, TranscribeOpts, VoiceInfo } from '../shared/types'
+import type { Account, ActivityItem, AppState, CockpitCtl, CockpitState, Environment, NetState, Prefs, TermEvent, TermProgress, TermSpec, TranscribeOpts, VoiceInfo } from '../shared/types'
 import type { SkillsState } from '../main/skills'
 
 const listen = <T>(ch: string, fn: (p: T) => void): (() => void) => {
@@ -22,12 +22,20 @@ const api = {
   bell: (id: string): void => ipcRenderer.send('term:bell', id),
   resize: (id: string, cols: number, rows: number): void => ipcRenderer.send('term:resize', id, cols, rows),
   kill: (id: string): void => ipcRenderer.send('term:kill', id),
-  plan: (text: string, cwd: string, projectId?: string): Promise<Plan & { prompt: string }> => ipcRenderer.invoke('plan', text, cwd, projectId),
+  /** Conta de um Claude novo: a preferida, ou outra com folga se ela passou do limite semanal. */
+  pickAccount: (): Promise<{ account: Account; why: string }> => ipcRenderer.invoke('account:pick'),
   saveImage: (b64: string): Promise<string> => ipcRenderer.invoke('image:save', b64),
   cockpit: (id: string): Promise<CockpitState | null> => ipcRenderer.invoke('cockpit:get', id),
   cockpitSend: (id: string, patch: CockpitCtl): Promise<void> => ipcRenderer.invoke('cockpit:send', id, patch),
   voiceInfo: (): Promise<VoiceInfo> => ipcRenderer.invoke('voice:info'),
   transcribe: (wavBase64: string, opts: TranscribeOpts): Promise<string> => ipcRenderer.invoke('voice:transcribe', wavBase64, opts),
+  /** Ditado em qualquer app: o atalho global pediu começar/parar. */
+  onDictate: (fn: () => void) => listen('dictate:toggle', fn),
+  dictateState: (phase: 'idle' | 'rec' | 'busy', err?: string): void => ipcRenderer.send('dictate:state', phase, err),
+  /** Cola no app em foco (área de transferência + Ctrl+V simulado) e devolve a área de transferência. */
+  dictatePaste: (text: string): Promise<boolean> => ipcRenderer.invoke('dictate:paste', text),
+  /** A bandeja mudou uma preferência (o renderer grava no estado). */
+  onPrefs: (fn: (p: Partial<Prefs>) => void) => listen('prefs:patch', fn),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
   /** Abre no navegador padrão (o main só aceita http/https). */
   openUrl: (url: string): Promise<boolean> => ipcRenderer.invoke('url:open', url),

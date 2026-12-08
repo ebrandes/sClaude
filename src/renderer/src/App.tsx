@@ -5,11 +5,10 @@ import { AccountPick, AccountsModal } from './components/Accounts'
 import { ActivityButton } from './components/Activity'
 import { Annotator } from './components/Annotator'
 import { CockpitButton, CockpitPanel } from './components/Cockpit'
-import { VoiceButton } from './components/Voice'
+import { DictateAnywhere, VoiceButton, legacyVoiceLang } from './components/Voice'
 import { Editable } from './components/Editable'
 import { LinksButton } from './components/Links'
 import { NetDot } from './components/Net'
-import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setCursorShape, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
@@ -35,7 +34,6 @@ export function App() {
   const [env, setEnv] = useState<Environment | null>(null)
   const [activeTerm, setActiveTerm] = useState<string | null>(null)
   const [maxed, setMaxed] = useState<string | null>(null)
-  const [newTask, setNewTask] = useState(false)
   const [accounts, setAccounts] = useState(false)
   const [annot, setAnnot] = useState<{ termId: string; src: string } | null>(null)
   const restored = useRef(new Set<string>())
@@ -50,6 +48,12 @@ export function App() {
   useEffect(() => {
     void window.sc.loadState().then(s => {
       for (const p of s.projects) for (const t of p.terms) restored.current.add(t.id)
+      // idioma do ditado de versões antigas (localStorage) passa para as preferências
+      const lang = s.prefs?.voiceLang ? undefined : legacyVoiceLang()
+      if (lang) {
+        s = { ...s, prefs: { ...s.prefs, voiceLang: lang } }
+        window.sc.saveState(s)
+      }
       setState(s)
     })
     refreshEnv()
@@ -78,6 +82,9 @@ export function App() {
       ),
     [update]
   )
+
+  // preferência mudada pela bandeja (ditado em qualquer app)
+  useEffect(() => window.sc.onPrefs(p => update(s => ({ ...s, prefs: { ...s.prefs, ...p } }))), [update])
 
   // mensagem agendada saiu (o main manda e avisa): sai da lista
   useEffect(() => window.sc.onSchedSent(id => update(s => ({ ...s, scheduled: s.scheduled?.filter(m => m.id !== id) }))), [update])
@@ -134,16 +141,18 @@ export function App() {
 
   const project: Project | undefined = state?.projects.find(p => p.id === state.activeProject)
 
+  /** Pasta nova: já abre um Claude nela; pasta que já estava na lista: só vai até ela. */
   const addProject = async (): Promise<void> => {
     const path = await window.sc.pickFolder()
     if (!path) return
-    update(s => {
-      const found = s.projects.find(p => p.path === path)
-      if (found) return { ...s, activeProject: found.id }
-      const p: Project = { id: newId(), name: basename(path), path, terms: [] }
-      return { ...s, projects: [...s.projects, p], activeProject: p.id }
-    })
-    setNewTask(true)
+    const found = state?.projects.find(p => p.path === path)
+    if (found) {
+      update(s => ({ ...s, activeProject: found.id }))
+      return
+    }
+    const p: Project = { id: newId(), name: basename(path), path, terms: [] }
+    update(s => ({ ...s, projects: [...s.projects, p], activeProject: p.id }))
+    newClaude(p.id)
   }
 
   const openTerm = (spec: TermSpec, projectId = state?.activeProject): void => {
@@ -151,7 +160,20 @@ export function App() {
     update(s => ({ ...s, activeProject: projectId, projects: s.projects.map(p => (p.id === projectId ? { ...p, terms: [...p.terms, spec] } : p)) }))
     setActiveTerm(spec.id)
     setMaxed(null)
-    setNewTask(false)
+  }
+
+  /**
+   * Claude novo na pasta, direto (o próprio Claude escolhe o modelo pelo router do cockpit): conta
+   * preferida, ou outra com folga se ela passou do limite semanal; sem modelo fixo nem tarefa.
+   */
+  const newClaude = (projectId = state?.activeProject): void => {
+    if (!projectId) {
+      void addProject()
+      return
+    }
+    void window.sc.pickAccount().then(({ account, why }) =>
+      openTerm({ id: newId(), title: 'claude', agent: 'claude', account, sessionId: crypto.randomUUID(), why: [why] }, projectId)
+    )
   }
 
   const closeTerm = (id: string): void => {
@@ -230,8 +252,7 @@ export function App() {
         update(s => ({ ...s, prefs: { ...s.prefs, cursor: CURSORS[(CURSORS.indexOf(s.prefs?.cursor ?? 'block') + 1) % CURSORS.length] } }))
       } else if (key === 't') {
         e.preventDefault()
-        if (project) setNewTask(true)
-        else void addProject()
+        newClaude()
       } else if (key === 'o') {
         e.preventDefault()
         void addProject()
@@ -295,7 +316,8 @@ export function App() {
       void addProject()
       return
     }
-    openTerm({ id: newId(), title: agent, agent, account: agent === 'claude' ? state.account : undefined, sessionId: agent === 'claude' ? crypto.randomUUID() : undefined })
+    if (agent === 'claude') return newClaude()
+    openTerm({ id: newId(), title: agent, agent })
   }
   const shells = state.projects.reduce((n, p) => n + live(p).length, 0)
   // painel lateral do cockpit: aberto/fechado fica no estado do app (vale para o terminal ativo)
@@ -315,12 +337,12 @@ export function App() {
           <>
             <LinksButton termId={act ? act.id : null} />
             <ActivityButton onOpen={goTo} />
-            <VoiceButton termId={act ? act.id : null} />
+            <VoiceButton termId={act ? act.id : null} prefs={state.prefs} onPrefs={p => update(s => ({ ...s, prefs: { ...s.prefs, ...p } }))} />
             <CockpitButton spec={act} open={panel} onToggle={togglePanel} />
             <button className={`ico ${tabs ? '' : 'on'}`} title="Grade / abas" onClick={() => update(s => ({ ...s, view: tabs ? 'grid' : 'tabs' }))}>
               {tabs ? '▮▮▮' : '▭'}
             </button>
-            <button className="ico" title={`Nova tarefa (${isMac ? '⌘T' : 'Ctrl+Shift+T'})`} onClick={() => setNewTask(true)}>
+            <button className="ico" title={`Novo terminal do Claude (${isMac ? '⌘T' : 'Ctrl+Shift+T'})`} onClick={() => newClaude()}>
               + tarefa
             </button>
           </>
@@ -383,7 +405,7 @@ export function App() {
                   </span>
                 </div>
               ))}
-              <div className="tab add" onClick={() => setNewTask(true)} title="Nova tarefa">
+              <div className="tab add" onClick={() => newClaude()} title="Novo terminal do Claude">
                 +
               </div>
             </div>
@@ -416,7 +438,7 @@ export function App() {
                       <p>
                         <b>❯</b> {p.name}
                       </p>
-                      <button onClick={() => setNewTask(true)}>[ + nova tarefa ]</button>
+                      <button onClick={() => newClaude(p.id)}>[ + nova tarefa ]</button>
                       <span className="muted">{isMac ? '⌘T' : 'ctrl+shift+t'} · cole imagens no terminal · arraste arquivos</span>
                     </div>
                   )}
@@ -429,7 +451,7 @@ export function App() {
                   <b>❯_</b> sclaude
                 </p>
                 <button onClick={() => void addProject()}>[ abrir uma pasta ]</button>
-                <span className="muted">claude code (2 contas) + opencode · orquestrador · cockpit · skills sempre atualizadas</span>
+                <span className="muted">claude code (2 contas) + opencode · cockpit · skills sempre atualizadas</span>
               </div>
             )}
           </div>
@@ -454,22 +476,7 @@ export function App() {
         <AccountPick state={state} env={env} onPick={a => update(s => ({ ...s, account: a }))} onManage={() => setAccounts(true)} />
         <span className="muted">{project ? `${project.name} · ${act ? (act.agent === 'claude' ? accountLabel(act.account) + (act.model ? ` · ${act.model}` : '') : act.agent) : '-'}` : isMac ? '⌘T nova tarefa · ⌘O pasta' : 'ctrl+shift+t nova tarefa · ctrl+shift+o pasta'}</span>
       </footer>
-      {newTask && project && (
-        <NewTask
-          cwd={project.path}
-          projectId={project.id}
-          env={env}
-          account={state.account}
-          onOpen={s => openTerm(s)}
-          onSend={(id, text) => {
-            // terminal já aberto: a tarefa entra na fila do cockpit e sai quando o Claude estiver parado
-            void window.sc.cockpitSend(id, { submit: [text] })
-            setNewTask(false)
-            goTo(id)
-          }}
-          onCancel={() => setNewTask(false)}
-        />
-      )}
+      <DictateAnywhere lang={state.prefs?.voiceLang ?? 'pt'} />
       {accounts && <AccountsModal state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccounts(false)} />}
       {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
     </div>

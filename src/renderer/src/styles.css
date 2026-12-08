@@ -129,15 +129,6 @@ button.ico:hover { color: var(--text); }
 .modal-head { display: flex; align-items: baseline; gap: 10px; }
 .modal-head .muted { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .modal-foot { display: flex; align-items: center; gap: 8px; }
-.modal textarea { resize: vertical; min-height: 90px; }
-.seg { display: flex; gap: 4px; }
-.plan { border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.plan-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.tier { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
-.tier-leve { background: color-mix(in srgb, var(--good) 20%, transparent); color: var(--good); }
-.tier-padrao { background: color-mix(in srgb, var(--accent2) 20%, transparent); color: var(--accent2); }
-.tier-pesado { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent); }
-.reasons { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
 
 .annot { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px; width: 92vw; height: 90vh; display: flex; flex-direction: column; gap: 8px; }
 .annot-bar { display: flex; align-items: center; gap: 6px; }
@@ -241,12 +232,6 @@ button.ico .badge { margin-left: 5px; padding: 0 5px; border-radius: 999px; back
 .net.on .dot { background: var(--good); }
 .net.off { color: var(--bad); }
 .net.off .dot { background: var(--bad); }
-
-/* visão geral dos terminais no modal Nova tarefa */
-.overview { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; }
-.overview .ov-row { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-.overview .ov-row.pick { color: var(--text); }
-.overview .ov-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
 
 /* ── contas ── */
 .acct-dup { color: var(--warn); }

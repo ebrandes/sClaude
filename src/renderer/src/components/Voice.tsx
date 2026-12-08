@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { VoiceInfo, VoiceLang } from '../../../shared/types'
+import type { Prefs, VoiceInfo, VoiceLang } from '../../../shared/types'
 import { live, type Live } from '../voice'
 import { focusTerm } from '../termhost'
 
@@ -15,26 +15,41 @@ const LANGS: { id: VoiceLang; label: string; short: string }[] = [
   { id: 'es', label: 'espanhol', short: 'es' },
   { id: 'auto', label: 'detectar sozinho', short: 'auto' }
 ]
-const LANG_KEY = 'sclaude.voiceLang'
-const savedLang = (): VoiceLang => {
-  const v = localStorage.getItem(LANG_KEY)
-  return LANGS.some(l => l.id === v) ? (v as VoiceLang) : 'pt'
-}
 
 /**
- * Falar com o terminal. Segure Ctrl+Alt (⌃⌥ no Mac) e fale: o texto vai aparecendo no campo do
- * terminal enquanto você fala (a prévia é corrigida no lugar) e, a cada pausa, a frase é trocada
- * pela versão definitiva, mais precisa. Com Shift junto, ao soltar a mensagem também é enviada.
- * Clique no botão para gravar sem segurar.
+ * Idioma que versões antigas guardavam no localStorage: só é lido para levar para prefs.voiceLang.
+ * A chave não é apagada (o localStorage é o mesmo de outra cópia do app aberta).
  */
-export function VoiceButton({ termId }: { termId: string | null }) {
+export function legacyVoiceLang(): VoiceLang | undefined {
+  const v = localStorage.getItem('sclaude.voiceLang')
+  return LANGS.some(l => l.id === v) ? (v as VoiceLang) : undefined
+}
+
+/** Um microfone só: o ditado do app e o de qualquer app não gravam ao mesmo tempo. */
+const mic = { busy: false }
+/** O atalho global chega aqui sem o Espaço (o sistema fica com ele): cancela o segurar Ctrl+Alt em andamento. */
+const GLOBAL_EVENT = 'sclaude:dictate'
+/** O mesmo atalho registrado no main (dictate.ts). */
+const ANYWHERE_KEY = isMac ? '⌃⌥⇧Espaço' : 'Ctrl+Alt+Shift+Espaço'
+
+const keyHint = (k: Prefs['voiceKey']): string => (k === 'ctrl+win' ? (isMac ? '⌃⌘' : 'Ctrl+Win') : isMac ? '⌃⌥' : 'Ctrl+Alt')
+
+/**
+ * Falar com o terminal. Segure Ctrl+Alt (ou Ctrl+Win, nas opções; ⌃⌥ / ⌃⌘ no Mac) e fale: o texto
+ * vai aparecendo no campo do terminal enquanto você fala (a prévia é corrigida no lugar) e, a cada
+ * pausa, a frase é trocada pela versão definitiva, mais precisa. Ao soltar, a mensagem é enviada se
+ * "Enter depois de transcrever" estiver ligado; Shift junto inverte. Clique no botão para gravar sem segurar.
+ */
+export function VoiceButton({ termId, prefs, onPrefs }: { termId: string | null; prefs: Prefs | undefined; onPrefs: (p: Partial<Prefs>) => void }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [info, setInfo] = useState<VoiceInfo | null>(null)
   const [msg, setMsg] = useState('')
   const [partial, setPartial] = useState('')
   const [level, setLevel] = useState(0)
-  const [lang, setLang] = useState<VoiceLang>(savedLang)
   const [menu, setMenu] = useState(false)
+  const lang = prefs?.voiceLang ?? 'pt'
+  const winKey = prefs?.voiceKey === 'ctrl+win'
+  const enter = !!prefs?.voiceEnter
   const langRef = useRef(lang)
   langRef.current = lang
   /** Prévia já digitada no terminal para o trecho em andamento (é apagada e reescrita). */
@@ -45,7 +60,8 @@ export function VoiceButton({ termId }: { termId: string | null }) {
   phaseRef.current = phase
   /** Gravação começou pelo atalho: soltar para. Pelo clique, só outro clique para. */
   const held = useRef(false)
-  const submit = useRef(false)
+  /** Shift apertado durante o segurar: inverte o "Enter depois de transcrever". */
+  const shift = useRef(false)
   const holdTimer = useRef<number | undefined>(undefined)
   const termRef = useRef(termId)
   termRef.current = termId
@@ -63,6 +79,11 @@ export function VoiceButton({ termId }: { termId: string | null }) {
       setMsg(info.reason ?? 'voz indisponível')
       return
     }
+    if (mic.busy) {
+      setMsg('o ditado em qualquer app está gravando')
+      return
+    }
+    mic.busy = true
     setMsg('')
     setPartial('')
     target.current = id
@@ -89,6 +110,7 @@ export function VoiceButton({ termId }: { termId: string | null }) {
     rec.current = p
     p.catch(err => {
       rec.current = null
+      mic.busy = false
       phaseRef.current = 'idle'
       setPhase('idle')
       setMsg(`sem microfone: ${String(err).replace(/^\w*Error:\s*/, '')}`)
@@ -108,14 +130,12 @@ export function VoiceButton({ termId }: { termId: string | null }) {
     shown.current = next
   }
 
-  const stop = async (): Promise<void> => {
+  const stop = async (send: boolean): Promise<void> => {
     const p = rec.current
     if (phaseRef.current !== 'rec' || !p) return
     rec.current = null
     phaseRef.current = 'busy'
     setPhase('busy')
-    const send = submit.current
-    submit.current = false
     try {
       const r = await p
       await r.stop()
@@ -123,6 +143,7 @@ export function VoiceButton({ termId }: { termId: string | null }) {
     } catch {
       /* o erro já apareceu */
     } finally {
+      mic.busy = false
       setPartial('')
       setLevel(0)
       phaseRef.current = 'idle'
@@ -130,45 +151,52 @@ export function VoiceButton({ termId }: { termId: string | null }) {
     }
   }
 
-  // segurar Ctrl+Alt grava; soltar transcreve o resto; Shift junto envia
+  /** Atalho virou outra coisa (Ctrl+Alt+X, ou o atalho global): descarta o ditado em andamento. */
+  const cancelHold = (): void => {
+    clearTimeout(holdTimer.current)
+    holdTimer.current = undefined
+    if (held.current && phaseRef.current === 'rec') {
+      held.current = false
+      void rec.current?.then(r => r.cancel())
+      rec.current = null
+      retype('')
+      mic.busy = false
+      phaseRef.current = 'idle'
+      setPhase('idle')
+      setPartial('')
+    }
+  }
+
+  // segurar o atalho grava; soltar transcreve o resto; Enter conforme a opção (Shift inverte)
   useEffect(() => {
     const combo = (e: KeyboardEvent): boolean =>
-      // AltGr (teclado ABNT2) chega como Ctrl+Alt: não é o atalho
-      (isMac ? e.ctrlKey && e.altKey : e.ctrlKey && e.altKey && !e.getModifierState('AltGraph')) && !e.metaKey
-    const isMod = (k: string): boolean => k === 'Control' || k === 'Alt' || k === 'Shift'
+      winKey
+        ? e.ctrlKey && e.metaKey && !e.altKey
+        : // AltGr (teclado ABNT2) chega como Ctrl+Alt: não é o atalho
+          (isMac ? e.ctrlKey && e.altKey : e.ctrlKey && e.altKey && !e.getModifierState('AltGraph')) && !e.metaKey
+    const isMod = (k: string): boolean => k === 'Control' || k === 'Shift' || k === (winKey ? 'Meta' : 'Alt')
     const down = (e: KeyboardEvent): void => {
       if (!isMod(e.key)) {
         // outra tecla: era um atalho (Ctrl+Alt+X), não ditado
-        clearTimeout(holdTimer.current)
-        holdTimer.current = undefined
-        if (held.current && phaseRef.current === 'rec') {
-          held.current = false
-          void rec.current?.then(r => r.cancel())
-          rec.current = null
-          retype('')
-          phaseRef.current = 'idle'
-          setPhase('idle')
-          setPartial('')
-        }
+        cancelHold()
         return
       }
-      if (e.shiftKey && held.current) submit.current = true
+      if (e.shiftKey && held.current) shift.current = true
       if (!combo(e) || e.repeat || phaseRef.current !== 'idle' || holdTimer.current) return
       holdTimer.current = window.setTimeout(() => {
         holdTimer.current = undefined
         held.current = true
-        submit.current = false
+        shift.current = false
         start()
       }, HOLD_MS)
     }
     const up = (e: KeyboardEvent): void => {
-      if (e.key !== 'Control' && e.key !== 'Alt') return
+      if (e.key !== 'Control' && e.key !== (winKey ? 'Meta' : 'Alt')) return
       clearTimeout(holdTimer.current)
       holdTimer.current = undefined
       if (held.current && phaseRef.current === 'rec') {
         held.current = false
-        if (e.shiftKey) submit.current = true
-        void stop()
+        void stop(enter !== (shift.current || e.shiftKey))
       }
     }
     const blur = (): void => {
@@ -176,16 +204,18 @@ export function VoiceButton({ termId }: { termId: string | null }) {
       holdTimer.current = undefined
       if (held.current) {
         held.current = false
-        void stop()
+        void stop(false)
       }
     }
     window.addEventListener('keydown', down, true)
     window.addEventListener('keyup', up, true)
     window.addEventListener('blur', blur)
+    window.addEventListener(GLOBAL_EVENT, cancelHold)
     return () => {
       window.removeEventListener('keydown', down, true)
       window.removeEventListener('keyup', up, true)
       window.removeEventListener('blur', blur)
+      window.removeEventListener(GLOBAL_EVENT, cancelHold)
     }
   })
 
@@ -195,7 +225,7 @@ export function VoiceButton({ termId }: { termId: string | null }) {
     return () => clearTimeout(t)
   }, [msg])
 
-  const hint = isMac ? '⌃⌥' : 'Ctrl+Alt'
+  const hint = keyHint(prefs?.voiceKey)
   const label = phase === 'rec' ? 'ouvindo' : phase === 'busy' ? 'transcrevendo…' : 'voz'
   return (
     <div className="pop-anchor">
@@ -204,11 +234,11 @@ export function VoiceButton({ termId }: { termId: string | null }) {
         title={
           info && !info.ok
             ? info.reason
-            : `Falar com o terminal: segure ${hint} e fale (o texto aparece no campo enquanto você fala); com Shift junto, envia ao soltar. Ou clique para gravar e clique de novo para parar.`
+            : `Falar com o terminal: segure ${hint} e fale (o texto aparece no campo enquanto você fala); ${enter ? 'ao soltar envia (com Shift, não envia)' : 'com Shift junto, envia ao soltar'}. Ou clique para gravar e clique de novo para parar.`
         }
-        onClick={() => {
+        onClick={e => {
           held.current = false
-          if (phase === 'rec') void stop()
+          if (phase === 'rec') void stop(enter !== e.shiftKey)
           else start()
         }}
         disabled={phase === 'busy'}
@@ -218,7 +248,7 @@ export function VoiceButton({ termId }: { termId: string | null }) {
         </span>{' '}
         {label}
       </button>
-      <button className={`ico lang ${menu ? 'on' : ''}`} title="Idioma do ditado" onClick={() => setMenu(m => !m)} disabled={phase !== 'idle'}>
+      <button className={`ico lang ${menu ? 'on' : ''}`} title="Idioma e opções do ditado" onClick={() => setMenu(m => !m)} disabled={phase !== 'idle'}>
         {LANGS.find(l => l.id === lang)?.short}
       </button>
       {menu && phase === 'idle' && (
@@ -231,14 +261,31 @@ export function VoiceButton({ termId }: { termId: string | null }) {
               key={l.id}
               className={`toggle ${l.id === lang ? 'on' : ''}`}
               onClick={() => {
-                localStorage.setItem(LANG_KEY, l.id)
-                setLang(l.id)
+                onPrefs({ voiceLang: l.id })
                 setMenu(false)
               }}
             >
               {l.label}
             </button>
           ))}
+          <div className="pop-title">
+            <span>segurar para falar</span>
+          </div>
+          {(['ctrl+alt', 'ctrl+win'] as const).map(k => (
+            <button key={k} className={`toggle ${(prefs?.voiceKey ?? 'ctrl+alt') === k ? 'on' : ''}`} onClick={() => onPrefs({ voiceKey: k })}>
+              {keyHint(k)}
+            </button>
+          ))}
+          <button className={`toggle ${enter ? 'on' : ''}`} title="Ao soltar o atalho, envia a mensagem (Shift ao soltar inverte)" onClick={() => onPrefs({ voiceEnter: !enter })}>
+            Enter depois de transcrever: {enter ? 'ligado' : 'desligado'}
+          </button>
+          <button
+            className={`toggle ${prefs?.dictateAnywhere ? 'on' : ''}`}
+            title={`Também no ícone da bandeja. ${ANYWHERE_KEY} começa a gravar em qualquer app; de novo, para e cola o texto onde estiver o cursor.`}
+            onClick={() => onPrefs({ dictateAnywhere: !prefs?.dictateAnywhere })}
+          >
+            Ditado em qualquer app ({ANYWHERE_KEY}): {prefs?.dictateAnywhere ? 'ligado' : 'desligado'}
+          </button>
           <span className="muted">
             modelo: {info?.model ?? '—'}. Para mais precisão, ponha um modelo maior (ex.: ggml-medium-q5_0.bin) em ~/.sclaude/models: o maior até 1 GB é usado.
           </span>
@@ -246,7 +293,7 @@ export function VoiceButton({ termId }: { termId: string | null }) {
       )}
       {phase !== 'idle' && (
         <div className="popover live">
-          <span className="muted">{phase === 'rec' ? (held.current ? `solte ${hint} para terminar · Shift envia` : 'clique em ouvindo para terminar') : 'fechando o último trecho…'}</span>
+          <span className="muted">{phase === 'rec' ? (held.current ? `solte ${hint} para terminar · Shift ${enter ? 'não envia' : 'envia'}` : 'clique em ouvindo para terminar') : 'fechando o último trecho…'}</span>
           <span className={partial ? '' : 'muted'}>{partial || (phase === 'rec' ? 'fale…' : '')}</span>
         </div>
       )}
@@ -257,4 +304,77 @@ export function VoiceButton({ termId }: { termId: string | null }) {
       )}
     </div>
   )
+}
+
+/**
+ * Ditado em qualquer app (ligado na bandeja): o atalho global começa e para a gravação; o texto
+ * definitivo de cada trecho é juntado e, ao parar, o main cola no app em foco. Sem prévia (não há
+ * terminal para escrever); o estado aparece no ícone da bandeja. Fica montado sempre, com ou sem pasta.
+ */
+export function DictateAnywhere({ lang }: { lang: VoiceLang }) {
+  const langRef = useRef(lang)
+  langRef.current = lang
+  useEffect(() => {
+    let phase: Phase = 'idle'
+    let rec: Promise<Live> | null = null
+    let parts: string[] = []
+    let lastPartial = ''
+    let err = ''
+    const set = (p: Phase, e?: string): void => {
+      phase = p
+      window.sc.dictateState(p, e)
+    }
+    return window.sc.onDictate(() => {
+      window.dispatchEvent(new Event(GLOBAL_EVENT))
+      if (phase === 'busy') return
+      if (phase === 'idle') {
+        if (mic.busy) return set('idle', 'o ditado do app está gravando')
+        mic.busy = true
+        parts = []
+        lastPartial = ''
+        err = ''
+        set('rec')
+        const p = live({
+          transcribe: (wav, final) => window.sc.transcribe(wav, { lang: langRef.current, final }),
+          // null: a transcrição falhou, vale a última prévia
+          onFinal: text => {
+            const t = text === null ? lastPartial : text
+            if (t) parts.push(t)
+            lastPartial = ''
+          },
+          onPartial: text => {
+            if (text) lastPartial = text
+          },
+          onError: m => {
+            err = m
+          }
+        })
+        rec = p
+        p.catch(e => {
+          rec = null
+          mic.busy = false
+          set('idle', `sem microfone: ${String(e).replace(/^\w*Error:\s*/, '')}`)
+        })
+        return
+      }
+      const p = rec
+      rec = null
+      if (!p) return
+      set('busy')
+      void (async () => {
+        try {
+          const r = await p
+          await r.stop()
+          const text = parts.join(' ').trim()
+          const pasted = text ? await window.sc.dictatePaste(text) : false
+          set('idle', !text ? err || 'nada para colar (não ouvi fala)' : pasted ? err : 'não consegui colar (Ctrl+V simulado falhou)')
+        } catch {
+          set('idle', err)
+        } finally {
+          mic.busy = false
+        }
+      })()
+    })
+  }, [])
+  return null
 }
