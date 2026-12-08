@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { Terminal } from '@xterm/xterm'
 import { useSyncExternalStore } from 'react'
 import type { Theme } from '../../shared/themes'
@@ -189,7 +190,7 @@ function create(spec: TermSpec): Host {
   const term = new Terminal({
     fontFamily: '"JetBrains Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace',
     fontSize: 13.5,
-    lineHeight: 1.15,
+    lineHeight: 1.3,
     cursorBlink: false,
     cursorStyle: cursorShape,
     cursorInactiveStyle: 'none',
@@ -200,6 +201,10 @@ function create(spec: TermSpec): Host {
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
+  // Emojis (✅ ⚠ ❌) ocupam 2 colunas no Claude Code; sem Unicode 11 o xterm conta 1
+  // e o redesenho desalinha, deixando letras soltas na tela.
+  term.loadAddon(new Unicode11Addon())
+  term.unicode.activeVersion = '11'
   const el = document.createElement('div')
   el.className = 'xterm-host'
   const caret = document.createElement('div')
