@@ -72,7 +72,11 @@ export function NewTask(props: {
     })
   }
 
-  const patch = (x: Partial<Plan>): void => setPlan(p => (p ? { ...p, ...x, reasons: [...p.reasons.filter(r => r !== 'ajustado à mão'), 'ajustado à mão'] } : p))
+  // ajustar o plano vale para um terminal novo (o aberto já tem modelo e conta)
+  const patch = (x: Partial<Plan>): void => {
+    setReuse(false)
+    setPlan(p => (p ? { ...p, ...x, reasons: [...p.reasons.filter(r => r !== 'ajustado à mão'), 'ajustado à mão'] } : p))
+  }
   const loggedIn = (a: Account): boolean => !!props.env?.accounts.find(x => x.id === a)?.loggedIn
   const target = plan?.reuse ? plan.overview?.find(t => t.id === plan.reuse) : undefined
   const sending = !!target && reuse

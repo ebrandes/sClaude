@@ -111,7 +111,8 @@ export class Terms {
     if (!l) return
     l.bell = false
     const now = Date.now()
-    if (data.includes('\r')) l.enterAt = now
+    // Enter de verdade; Shift+Enter (\x1b\r) é só nova linha na caixa (eco)
+    if (data.endsWith('\r') && !data.endsWith('\x1b\r')) l.enterAt = now
     else l.echoUntil = Math.max(l.echoUntil, now + ECHO_MS)
     l.proc.write(data)
   }
