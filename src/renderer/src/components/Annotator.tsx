@@ -87,6 +87,8 @@ export function Annotator(props: { src: string; onSend: (png: string, note: stri
   const down = (e: React.PointerEvent): void => {
     const [x, y] = pos(e)
     if (tool === 'texto') {
+      // sem isso o clique devolve o foco ao fundo e o campo fecha na hora (onBlur)
+      e.preventDefault()
       commitText()
       setTyping({ x, y, text: '' })
       return
@@ -154,7 +156,9 @@ export function Annotator(props: { src: string; onSend: (png: string, note: stri
           <canvas ref={canvas} onPointerDown={down} onPointerMove={move} onPointerUp={up} className={`tool-${tool}`} />
           {typing && (
             <input
-              autoFocus
+              ref={el => {
+                if (el && document.activeElement !== el) setTimeout(() => el.focus(), 0)
+              }}
               className="annot-text"
               style={{ left: (canvas.current?.offsetLeft ?? 0) + typing.x * k, top: (canvas.current?.offsetTop ?? 0) + typing.y * k - 18, color }}
               value={typing.text}
