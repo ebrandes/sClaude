@@ -47,6 +47,8 @@ button.ico:hover { color: var(--text); }
 .proj-name { flex: 1; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .proj-row.on .proj-name { color: var(--text); }
 .proj-row:not(.on) .proj-name { color: color-mix(in srgb, var(--text) 82%, var(--muted)); }
+/* algum terminal da pasta trabalhando */
+.proj-row.busy .proj-name { color: var(--warn); }
 .proj-row .x { visibility: hidden; }
 .proj-row:hover .x { visibility: visible; }
 .term-row { padding-left: 24px; color: var(--muted); }
@@ -147,3 +149,93 @@ button.ico:hover { color: var(--text); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 35%, transparent); border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 60%, transparent); }
+
+/* ── popovers da barra de título (cockpit, voz) ── */
+.pop-anchor { position: relative; -webkit-app-region: no-drag; display: flex; }
+.popover { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 16px 48px rgb(0 0 0 / .5); user-select: text; }
+.popover.note { width: 300px; padding: 8px 10px; color: var(--warn); font-size: 11.5px; cursor: pointer; }
+.popover.cockpit { width: 340px; padding: 4px 0; }
+.pop-sec { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.pop-sec .muted { font-size: 11px; }
+.pop-title { display: flex; justify-content: space-between; align-items: center; text-transform: uppercase; font-size: 10.5px; letter-spacing: 1.4px; color: var(--muted); }
+.pop-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.pop-row button, .pop-row select { font-size: 11px; padding: 2px 8px; }
+.pop-foot { padding: 6px 12px 4px; font-size: 10.5px; }
+.pop-empty { display: flex; flex-direction: column; gap: 6px; padding: 12px; }
+.pop-empty .muted { font-size: 11px; }
+.kv { display: flex; justify-content: space-between; gap: 10px; }
+.kv > span:first-child { color: var(--muted); }
+.kv-bar { display: flex; align-items: center; gap: 6px; }
+.bar.wide { display: block; height: 4px; width: 100%; background: var(--line); border-radius: 2px; overflow: hidden; }
+.kv-bar .bar.wide { width: 120px; }
+.bar.wide i { display: block; height: 100%; }
+button.toggle { font-size: 10.5px; padding: 1px 8px; text-transform: none; letter-spacing: 0; color: var(--muted); }
+button.toggle.on { border-color: var(--good); color: var(--good); }
+button.voice .mic { color: var(--muted); }
+button.voice.rec { border-color: var(--bad); color: var(--bad); }
+button.voice.rec .mic { color: var(--bad); animation: pulse 1s infinite; }
+button.voice.busy .mic { color: var(--warn); animation: pulse .6s infinite; }
+.popover.live { width: 340px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; pointer-events: none; }
+.popover.live .muted { font-size: 10.5px; }
+.popover.cockpit textarea { width: 100%; resize: vertical; font-size: 11.5px; min-height: 40px; }
+.queued { font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+input.rename { padding: 0 4px; height: 18px; min-width: 60px; max-width: 200px; font-size: inherit; }
+button.ico.lang { padding-left: 6px; padding-right: 6px; margin-left: -4px; font-size: 10.5px; color: var(--muted); }
+.popover.voice-menu { width: 260px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; }
+.popover.voice-menu button.toggle { text-align: left; }
+.popover.voice-menu .muted { margin-top: 4px; line-height: 1.4; }
+/* atividade */
+button.ico .badge { margin-left: 5px; padding: 0 5px; border-radius: 999px; background: var(--accent2); color: var(--bg); font-size: 10px; font-weight: 700; }
+.popover.activity { width: 360px; display: flex; flex-direction: column; }
+.popover.activity input { font-size: 11.5px; }
+.act-list { max-height: 60vh; overflow-y: auto; padding: 4px 0; }
+.act-card { display: flex; align-items: flex-start; gap: 8px; padding: 6px 12px; cursor: pointer; border-left: 2px solid transparent; }
+.act-card:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.act-card.unread { border-left-color: var(--accent2); background: color-mix(in srgb, var(--accent2) 6%, transparent); }
+.act-card:not(.unread) .act-title { color: var(--muted); }
+.act-ico { width: 12px; text-align: center; flex: none; }
+.act-done { color: var(--good); }
+.act-waiting { color: var(--warn); }
+.act-error { color: var(--bad); }
+.act-status { color: var(--muted); }
+.act-main { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 11.5px; }
+.act-main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-main .muted { font-size: 10.5px; }
+.act-at { font-size: 10.5px; flex: none; }
+
+/* ── painel lateral do cockpit (direita, como o painel do plugin) ── */
+.cockpit-panel { width: 300px; flex: none; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; font-size: 11.5px; user-select: text; }
+.cp-top { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; min-width: 0; }
+.cp-body { flex: 1; min-height: 0; overflow-y: auto; }
+.cp-sec { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.cp-head { display: flex; justify-content: space-between; align-items: center; text-transform: uppercase; font-size: 10.5px; letter-spacing: 1.4px; color: var(--muted); font-weight: 700; margin-bottom: 2px; }
+.cp-head > span:last-child:not(:first-child) { text-transform: none; letter-spacing: 0; font-weight: 400; font-variant-numeric: tabular-nums; }
+.cp-sec .muted { font-size: 11px; }
+.cp-v { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cp-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cp-plan { font-size: 11px; color: var(--text); line-height: 1.4; }
+.cp-hint { font-size: 11px; color: var(--warn); line-height: 1.4; }
+.cp-list { display: flex; flex-direction: column; margin-top: 4px; }
+.cp-limit { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.cockpit-panel .pop-row { flex-wrap: wrap; }
+.cockpit-panel textarea { width: 100%; resize: vertical; font-size: 11.5px; min-height: 40px; }
+
+/* progresso do agente (MCP status_update): faixa fina embaixo do terminal */
+.progress-strip { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.progress-strip .progress-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.progress-strip .bar { width: 120px; flex: none; }
+.progress-strip .bar i { background: var(--accent2); transition: width .4s; }
+.progress-strip.done .progress-text { color: var(--good); }
+
+/* conexão (barra de título) */
+.net { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); -webkit-app-region: no-drag; }
+.net .dot { opacity: 1; }
+.net.on .dot { background: var(--good); }
+.net.off { color: var(--bad); }
+.net.off .dot { background: var(--bad); }
+
+/* visão geral dos terminais no modal Nova tarefa */
+.overview { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; }
+.overview .ov-row { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.overview .ov-row.pick { color: var(--text); }
+.overview .ov-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }

@@ -1,4 +1,5 @@
-export type Route = { tier: 'leve' | 'médio' | 'pesado'; model: string; effort: 'low' | 'medium' | 'high'; why: string }
+/** `hold`: com o cache quente, repete o modelo (e o esforço) do último pedido em vez da escolha do router. */
+export type Route = { tier: 'leve' | 'médio' | 'pesado'; model: string; effort: 'low' | 'medium' | 'high'; why: string; hold?: { model: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | number } }
 export type Agent = { id: string; type: string; desc: string; model: string; status: 'rodando' | 'ok' | 'falhou' | 'parado'; startedAt: number; endedAt?: number }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Meter = { ctxPct?: number; ctxTokens?: number; window?: number; usd?: number; limits: Limit[] }

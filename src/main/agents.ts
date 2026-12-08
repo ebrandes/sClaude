@@ -23,20 +23,26 @@ function shell(): Launch {
 
 /**
  * No Windows o pty só abre executáveis de verdade. Um .cmd do npm passa pelo cmd.exe, que
- * estraga argumentos com espaço e aspas (a tarefa): então roda o script JS direto no node.
+ * estraga argumentos com espaço e aspas e corta tudo depois da primeira quebra de linha
+ * (a tarefa): então abre direto o que o .cmd chamaria, o .exe nativo do Claude Code
+ * (versões novas) ou o script JS no node (versões antigas).
  */
 async function viaWindowsShim(path: string, args: string[]): Promise<{ file: string; args: string[] }> {
   if (process.platform !== 'win32' || /\.exe$/i.test(path)) return { file: path, args }
   const dir = dirname(path)
   try {
     const cmd = readFileSync(path, 'utf8')
-    const js = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:m?js))"/i.exec(cmd)?.[1]
-    const node = existsSync(join(dir, 'node.exe')) ? join(dir, 'node.exe') : await which('node')
-    if (js && node && existsSync(join(dir, js))) return { file: node, args: [join(dir, js), ...args] }
+    const target = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:m?js|exe))"/i.exec(cmd)?.[1]
+    if (target && existsSync(join(dir, target))) {
+      if (/\.exe$/i.test(target)) return { file: join(dir, target), args }
+      const node = existsSync(join(dir, 'node.exe')) ? join(dir, 'node.exe') : await which('node')
+      if (node) return { file: node, args: [join(dir, target), ...args] }
+    }
   } catch {
     /* lê o .cmd como der */
   }
-  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/c', path, ...args] }
+  // último recurso: o cmd.exe não carrega quebra de linha num argumento
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/c', path, ...args.map(a => a.replace(/\r?\n/g, ' '))] }
 }
 
 /** Como lançar o agente de um terminal. Sem o agente instalado, cai num shell e avisa. */
@@ -55,6 +61,7 @@ export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch
     }
     const env = accountEnv(account, spec.id)
     if (spec.effort) env.CLAUDE_CODE_EFFORT_LEVEL = spec.effort
+    if (spec.pinned) env.SCLAUDE_ROUTER = 'off'
     return { ...(await viaWindowsShim(path, args)), env }
   }
   if (spec.agent === 'opencode') {

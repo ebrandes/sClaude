@@ -2,7 +2,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { useSyncExternalStore } from 'react'
 import type { Theme } from '../../shared/themes'
-import type { TermSpec, TermStatus } from '../../shared/types'
+import type { TermProgress, TermSpec, TermStatus } from '../../shared/types'
 import { xtermTheme } from './util'
 
 /**
@@ -15,6 +15,8 @@ interface Host {
   el: HTMLDivElement
   caret: HTMLDivElement
   opened: boolean
+  /** Última posição desenhada do cursor. */
+  pos?: string
 }
 
 /** Tamanho de uma célula em px (API interna do xterm, estável há anos). */
@@ -40,7 +42,12 @@ function moveCaret(h: Host): void {
   h.caret.style.display = hidden ? 'none' : ''
   h.caret.style.width = `${c.w}px`
   h.caret.style.height = `${c.h}px`
-  h.caret.style.transform = `translate(${screen.offsetLeft + b.cursorX * c.w}px, ${screen.offsetTop + b.cursorY * c.h}px)`
+  const pos = `${screen.offsetLeft + b.cursorX * c.w}px, ${screen.offsetTop + b.cursorY * c.h}px`
+  // O Claude Code redesenha a tela o tempo todo (spinner, rodapé): só a mudança de posição
+  // conta como "digitando". Antes, cada redesenho reiniciava o piscar e ele nunca apagava.
+  if (pos === h.pos) return
+  h.pos = pos
+  h.caret.style.transform = `translate(${pos})`
   // digitando: para de piscar até ficar parado
   h.caret.classList.remove('idle')
   clearTimeout((h.caret as unknown as { t?: number }).t)
@@ -79,8 +86,28 @@ window.sc.onTerm(e => {
   const h = hosts.get(e.id)
   if (e.data && h) h.term.write(e.data)
   if (e.status) setStatus(e.id, e.status)
+  if (e.exitCode !== undefined && progress.delete(e.id)) bump()
   if (e.exitCode !== undefined && h) h.term.write(`\r\n\x1b[2m[processo saiu: ${e.exitCode}] Enter reabre.\x1b[0m\r\n`)
 })
+
+/** Progresso que o agente conta (status_update); some um pouco depois do status_done. */
+const progress = new Map<string, TermProgress>()
+const DONE_LINGER_MS = 6000
+window.sc.onProgress(p => {
+  progress.set(p.id, p)
+  bump()
+  if (p.done)
+    setTimeout(() => {
+      if (progress.get(p.id) !== p) return
+      progress.delete(p.id)
+      bump()
+    }, DONE_LINGER_MS)
+})
+
+export function useProgress(id: string): TermProgress | undefined {
+  useStatuses()
+  return progress.get(id)
+}
 
 const isMac = window.sc.platform === 'darwin'
 
@@ -105,12 +132,19 @@ function create(spec: TermSpec): Host {
   caret.className = 'caret idle'
   el.appendChild(caret)
   term.attachCustomKeyEventHandler(ev => {
-    if (ev.type !== 'keydown') return true
-    // Shift+Enter: nova linha no Claude Code (como o /terminal-setup faz)
-    if (ev.key === 'Enter' && ev.shiftKey) {
-      window.sc.write(spec.id, '\x1b\r')
+    // Shift+Enter: nova linha (como o /terminal-setup faz); Ctrl+Enter: envia.
+    // Barra o keypress também: sem isso o xterm manda o \r do keypress e a mensagem vai.
+    if (ev.key === 'Enter' && !ev.altKey && !ev.metaKey && (ev.shiftKey || ev.ctrlKey)) {
+      if (ev.type === 'keydown') {
+        ev.preventDefault()
+        window.sc.write(spec.id, ev.shiftKey && !ev.ctrlKey ? (spec.agent === 'shell' ? '\r' : '\x1b\r') : '\r')
+      }
       return false
     }
+    if (ev.type !== 'keydown') return true
+    // Ctrl+V: deixa o navegador colar (evento paste). Assim imagem abre o anotador e texto
+    // entra com bracketed paste; sem isso o xterm mandaria só ^V para o processo.
+    if (!isMac && ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === 'v') return false
     // Ctrl+C com seleção copia (Windows/Linux); sem seleção vai para o processo
     if (!isMac && ev.ctrlKey && !ev.shiftKey && ev.key.toLowerCase() === 'c' && term.hasSelection()) {
       void navigator.clipboard.writeText(term.getSelection())
@@ -133,7 +167,10 @@ function create(spec: TermSpec): Host {
     }
     window.sc.write(spec.id, d)
   })
-  term.onBell(() => setStatus(spec.id, 'waiting'))
+  term.onBell(() => {
+    setStatus(spec.id, 'waiting')
+    window.sc.bell(spec.id)
+  })
   term.onResize(({ cols, rows }) => window.sc.resize(spec.id, cols, rows))
   const host: Host = { term, fit, el, caret, opened: false }
   let raf = 0

@@ -1,18 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Account, AgentKind, Effort, Environment, Plan, TermSpec } from '../../../shared/types'
 import { newId } from '../util'
+import { Dot } from './TermPane'
 
 type Mode = 'auto' | AgentKind
 
 const MODELS = ['', 'haiku', 'sonnet', 'opus', 'fable']
 const EFFORTS: ('' | Effort)[] = ['', 'low', 'medium', 'high', 'xhigh']
+const kTok = (n?: number): string => (n === undefined ? '' : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`)
+const shortModel = (m?: string): string => (m ?? '').replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[.*\]$/, '')
 
 /** Nova tarefa: o orquestrador escolhe agente, conta, modelo e esforço; você confirma ou ajusta. */
-export function NewTask(props: { cwd: string; env: Environment | null; account: Account; onOpen: (spec: TermSpec) => void; onCancel: () => void }) {
+export function NewTask(props: {
+  cwd: string
+  projectId: string
+  env: Environment | null
+  account: Account
+  onOpen: (spec: TermSpec) => void
+  /** Manda a tarefa para um Claude já aberto (fila do cockpit). */
+  onSend: (termId: string, text: string) => void
+  onCancel: () => void
+}) {
   const [text, setText] = useState('')
   const [mode, setMode] = useState<Mode>('auto')
   const [plan, setPlan] = useState<(Plan & { prompt: string }) | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Com um Claude parado que serve: enviar para ele (padrão) ou abrir um terminal novo. */
+  const [reuse, setReuse] = useState(true)
   const ta = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => ta.current?.focus(), [])
@@ -25,13 +39,15 @@ export function NewTask(props: { cwd: string; env: Environment | null; account: 
   const go = async (): Promise<void> => {
     if (busy) return
     if (plan) {
-      open(plan)
+      if (plan.reuse && reuse) props.onSend(plan.reuse, plan.prompt)
+      else open(plan)
       return
     }
     if (mode === 'auto') {
       setBusy(true)
       try {
-        setPlan(await window.sc.plan(text, props.cwd))
+        setReuse(true)
+        setPlan(await window.sc.plan(text, props.cwd, props.projectId))
       } finally {
         setBusy(false)
       }
@@ -50,12 +66,16 @@ export function NewTask(props: { cwd: string; env: Environment | null; account: 
       effort: p.effort || undefined,
       prompt: p.prompt || undefined,
       sessionId: p.agent === 'claude' ? crypto.randomUUID() : undefined,
-      why: p.reasons
+      why: p.reasons,
+      // modelo forçado (!opus) ou ajustado à mão: o router do cockpit respeita
+      pinned: !!p.model && p.reasons.some(r => r === 'ajustado à mão' || (r.startsWith('!') && MODELS.includes(r.slice(1))))
     })
   }
 
   const patch = (x: Partial<Plan>): void => setPlan(p => (p ? { ...p, ...x, reasons: [...p.reasons.filter(r => r !== 'ajustado à mão'), 'ajustado à mão'] } : p))
   const loggedIn = (a: Account): boolean => !!props.env?.accounts.find(x => x.id === a)?.loggedIn
+  const target = plan?.reuse ? plan.overview?.find(t => t.id === plan.reuse) : undefined
+  const sending = !!target && reuse
 
   return (
     <div className="overlay" onPointerDown={e => e.target === e.currentTarget && props.onCancel()}>
@@ -134,14 +154,35 @@ export function NewTask(props: { cwd: string; env: Environment | null; account: 
                 <li key={r}>{r}</li>
               ))}
             </ul>
+            {target && (
+              <div className="seg">
+                <button className={reuse ? 'on' : ''} onClick={() => setReuse(true)} title="Mesmo projeto, parado, mesmo modelo e contexto abaixo de 120k: entra na fila do cockpit">
+                  enviar para {target.title}
+                </button>
+                <button className={reuse ? '' : 'on'} onClick={() => setReuse(false)}>
+                  novo terminal
+                </button>
+              </div>
+            )}
+            {!!plan.overview?.length && (
+              <div className="overview">
+                {plan.overview.map(t => (
+                  <div key={t.id} className={`ov-row ${t.id === plan.reuse ? 'pick' : ''}`}>
+                    <Dot s={t.status} />
+                    <span className="ov-title">{t.title}</span>
+                    <span>· {t.agent === 'claude' ? [t.account ? `conta ${t.account}` : '', shortModel(t.model), kTok(t.ctxTokens)].filter(Boolean).join(' · ') : t.agent}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div className="modal-foot">
-          <span className="muted">{busy ? 'o orquestrador está decidindo…' : plan ? 'Enter abre' : mode === 'auto' ? 'Enter planeja' : 'Enter abre'}</span>
+          <span className="muted">{busy ? 'o orquestrador está decidindo…' : sending ? 'Enter envia' : plan ? 'Enter abre' : mode === 'auto' ? 'Enter planeja' : 'Enter abre'}</span>
           <span className="grow" />
           <button onClick={props.onCancel}>cancelar</button>
           <button className="primary" disabled={busy} onClick={() => void go()}>
-            {plan || mode !== 'auto' ? 'abrir' : 'planejar'}
+            {sending ? 'enviar' : plan || mode !== 'auto' ? 'abrir' : 'planejar'}
           </button>
         </div>
       </div>

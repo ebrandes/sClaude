@@ -3,6 +3,7 @@ import type { Account, AgentKind, AppState, Environment, Project } from '../../.
 import { THEMES } from '../../../shared/themes'
 import { useStatuses } from '../termhost'
 import { Dot } from './TermPane'
+import { Editable } from './Editable'
 
 function ago(ms?: number): string {
   if (!ms) return 'nunca'
@@ -24,6 +25,8 @@ export function Sidebar(props: {
   onSelectProject: (id: string) => void
   onAddProject: () => void
   onRemoveProject: (id: string) => void
+  onRenameProject: (id: string, name: string) => void
+  onRenameTerm: (id: string, title: string) => void
   onSelectTerm: (projectId: string, termId: string) => void
   onQuick: (agent: AgentKind) => void
   onTheme: (name: string) => void
@@ -60,7 +63,7 @@ export function Sidebar(props: {
         )}
         {state.projects.map(p => (
           <div key={p.id} className="proj">
-            <div className={`proj-row ${p.id === state.activeProject ? 'on' : ''}`} onClick={() => props.onSelectProject(p.id)} title={p.path}>
+            <div className={`proj-row ${p.id === state.activeProject ? 'on' : ''} ${p.terms.some(t => statuses.get(t.id) === 'working') ? 'busy' : ''}`} onClick={() => props.onSelectProject(p.id)} title={p.path}>
               <span
                 className="tri"
                 onClick={e => {
@@ -70,7 +73,7 @@ export function Sidebar(props: {
               >
                 {isOpen(p) ? '▾' : '▸'}
               </span>
-              <span className="proj-name">{p.name}</span>
+              <Editable className="proj-name" value={p.name} onSave={v => props.onRenameProject(p.id, v)} />
               <button
                 className="mini x"
                 title="Tirar da lista (não apaga nada)"
@@ -86,7 +89,7 @@ export function Sidebar(props: {
               p.terms.map(t => (
                 <div key={t.id} className={`term-row ${t.id === props.activeTerm ? 'on' : ''}`} onClick={() => props.onSelectTerm(p.id, t.id)}>
                   <Dot s={statuses.get(t.id)} />
-                  <span className="term-name">{t.title}</span>
+                  <Editable className="term-name" value={t.title} onSave={v => props.onRenameTerm(t.id, v)} />
                 </div>
               ))}
           </div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TermSpec, TermStatus } from '../../../shared/types'
-import { attach, focusTerm, refit, restartTerm, writeInput } from '../termhost'
+import { attach, focusTerm, refit, restartTerm, useProgress, writeInput } from '../termhost'
 import { accountLabel, quotePath } from '../util'
 
 const LABEL: Record<TermStatus, string> = { idle: 'pronto', working: 'trabalhando', waiting: 'esperando você', done: 'terminou', exited: 'encerrado' }
@@ -33,6 +33,7 @@ export function TermPane(props: {
   const box = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState(false)
   const { spec } = props
+  const prog = useProgress(spec.id)
 
   useEffect(() => {
     if (!props.visible || !box.current) return
@@ -52,6 +53,8 @@ export function TermPane(props: {
     const el = box.current
     if (!el) return
     const onPaste = (e: ClipboardEvent): void => {
+      // texto copiado de um app que também põe uma imagem junto (Word, planilha): cola o texto
+      if (e.clipboardData?.getData('text/plain')) return
       const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
       const file = item?.getAsFile()
       if (!file) return
@@ -112,6 +115,22 @@ export function TermPane(props: {
       </div>
       )}
       <div className="pane-body" ref={box} />
+      {prog && (
+        <div className={`progress-strip ${prog.done ? 'done' : ''}`} title={prog.text}>
+          <span className="progress-text">
+            {prog.done ? '✓ ' : ''}
+            {prog.text || 'concluído'}
+          </span>
+          {prog.pct !== undefined && !prog.done && (
+            <>
+              <span className="bar">
+                <i style={{ width: `${prog.pct}%` }} />
+              </span>
+              <span className="muted">{Math.round(prog.pct)}%</span>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { ModelCompleteRequest, ModelCompleteResult, Register, RenderChildren } from 'claude-code'
+import type { ModelCompleteRequest, ModelCompleteResult, Register, RenderChildren, SessionPromptCache, TurnStepInput } from 'claude-code'
 
 import type { Agent, AdvisorState, Tree, Limit, Meter, Route, Turn } from '../types'
 
@@ -120,16 +120,54 @@ async function refreshTrees($: { process: { run: Run } } & Parameters<typeof upd
   }
 }
 
+// ── Cache do prompt: validade em usage().promptCache; tokens lidos/gravados no `usage` de cada passo ──
+let promptCache: SessionPromptCache | undefined
+type Tok = { read: number; write: number; input: number }
+const zeroTok = (): Tok => ({ read: 0, write: 0, input: 0 })
+let turnTok: Tok | undefined
+const sessTok = zeroTok()
+let lastRequestAt = 0
+/** O que o último passo do loop principal mandou de fato: o router compara com isto. */
+let sent: { model: string; effort?: TurnStepInput['effort'] } | null = null
+const cacheWarm = (now: number) => promptCache?.isWarm === true && (promptCache.expiresAt ?? 0) > now
+const sameModel = (id: string, want: string) => id === want || id.includes(want)
+
 // Lê o uso agora e só atualiza o painel se algo mudou (evita redesenho à toa).
-async function refreshMeter($: { session: { usage: () => Promise<Parameters<typeof toMeter>[0]> } } & Parameters<typeof update>[0]) {
+async function refreshMeter($: { session: { usage: () => Promise<Parameters<typeof toMeter>[0] & { promptCache?: SessionPromptCache }> } } & Parameters<typeof update>[0]) {
   try {
-    const next = toMeter(await $.session.usage())
+    const u = await $.session.usage()
+    promptCache = u.promptCache
+    const fresh = toMeter(u)
     const cur = await read($, meter)
-    if (JSON.stringify(cur) !== JSON.stringify(next)) await update($, meter, () => next)
-    void maybeSwitch($ as never, next.limits)
+    if (JSON.stringify(cur) !== JSON.stringify(fresh)) await update($, meter, () => fresh)
+    void maybeSwitch($ as never, fresh.limits)
   } catch {
     /* sem leitura agora: tenta no próximo ciclo */
   }
+}
+
+/** Escolhe modelo e esforço para a mensagem (digitada ou saída da fila "enviar quando terminar"). */
+type RouteHost = Parameters<typeof refreshMeter>[0] & {
+  ui: { toast: (t: string, o?: { key?: string; timeoutMs?: number }) => unknown; status: (t: string) => unknown }
+  clock: { now: () => Promise<number> }
+}
+async function routeFor($: RouteHost, text: string) {
+  if (!(await read($, routerOn))) return
+  let r = classify(text)
+  const ctxTok = (await read($, meter)).ctxTokens ?? 0
+  // Com o cache quente, trocar o modelo ou o esforço muda os parâmetros do pedido e pode invalidar o
+  // cache do prompt (o próprio Claude lista model_changed e effort_changed como causas de falha):
+  // o contexto inteiro iria de novo a preço cheio. Regra conservadora: mantém o modelo do último
+  // pedido e o esforço também, salvo tarefa pesada (aí só o esforço sobe).
+  if (sent && ctxTok > 30_000 && cacheWarm(await $.clock.now())) {
+    const modelChange = !sameModel(sent.model, r.model)
+    // sem esforço no último pedido, mandar um agora também é mudança
+    const effortChange = sent.effort !== r.effort
+    if (modelChange || (effortChange && r.tier !== 'pesado'))
+      r = { ...r, why: 'mantido p/ não perder cache', hold: { model: sent.model, effort: r.tier === 'pesado' ? r.effort : sent.effort } }
+  }
+  await update($, route, () => r)
+  $.ui.status(r.hold ? `rota mantida ${shortModel(r.hold.model)} (cache quente)` : `rota ${r.model}·${r.effort} (${r.tier})`)
 }
 
 async function applyTheme($: Parameters<typeof refreshMeter>[0] & { store: { set: (k: string, v: string) => Promise<unknown> }; ui: { open: (a: { id: string; title: string; backgroundColor?: string }) => Promise<unknown> } }, name: string) {
@@ -171,6 +209,102 @@ async function maybeSwitch($: { env: { get: (n: string) => Promise<string | unde
   $.ui.toast(`Limite da conta ${acct} em ${Math.round(worst.percentUsed)}%: trocando para a conta ${other} e continuando a conversa…`, { timeoutMs: 15000 })
 }
 
+// ── Compactação automática e esperta ──
+// Contexto menor = cada turno reenvia menos tokens. O limite (suave) é em tokens, não em % da janela:
+// com janela de 1M, 70% seriam 700k e a compactação nunca viria. 0 desliga (fica a do próprio Claude).
+// Só compacta com o cache quente (a releitura do contexto para resumir sai com desconto), entre
+// turnos, sem texto na caixa e sem fila; nunca duas vezes sem um turno novo no meio.
+const AUTO_DEFAULT = 150_000
+let autoAt = AUTO_DEFAULT
+let lastCompactAt = 0
+let compactPending = ''
+let compacting = false
+/** Contexto logo depois da última compactação: o resumo, o sistema e as ferramentas já ocupam
+ * dezenas de milhares de tokens, então só compacta de novo depois de crescer bem além disso. */
+let baseAfterCompact = 0
+let measureBase = false
+const AUTO_MIN = 100_000
+/** Regra 2 (crescimento): +60k desde a última, 10 min depois dela, 20 s parado depois do turno. */
+const AUTO_GROWTH = 60_000
+const AUTO_GAP = 10 * 60_000
+const AUTO_IDLE = 20_000
+/** Regra 1 (antes do cache esfriar): faltando 45 s, se cresceu pelo menos 20k desde a última. */
+const COOL_LEAD = 45_000
+const COOL_GROWTH = 20_000
+/** Últimas compactações, de qualquer origem (o Claude, /compact, o cockpit). */
+type Compaction = { at: number; trigger: string; before?: number; after?: number }
+const compactions: Compaction[] = []
+let engineAutoAt: number | undefined
+function recordCompaction(at: number, trigger: string, r: { tokensBefore?: number; tokensAfter?: number }) {
+  const c = { at, trigger, before: r.tokensBefore, after: r.tokensAfter }
+  // o pré-cálculo do Claude só prepara o resumo: não muda a conversa, não move a base nem o relógio
+  if (trigger === 'precompute') {
+    if (compactions[compactions.length - 1]?.trigger === 'precompute') compactions.pop()
+    compactions.push(c)
+  } else {
+    compactions.push(c)
+    lastCompactAt = at
+    // a base é a 1ª leitura real depois de um turno: o tokensAfter só conta a conversa (no teste,
+    // 28k depois virou 96k com o sistema e as ferramentas), e com ele o crescimento sairia inflado
+    measureBase = true
+  }
+  while (compactions.length > 5) compactions.shift()
+}
+
+const mmss = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+type PlanIn = {
+  now: number; ctx: number | undefined; soft: number; busy: boolean; typing: boolean; queued: number
+  doneAt: number; lastCompactAt: number; base: number; cache: SessionPromptCache | undefined
+}
+/** Decide se compacta agora (`go` = por quê) e descreve o plano em texto para o painel. */
+function planCompact(p: PlanIn): { go?: string; plan: string; coldHint?: string } {
+  if (p.soft === 0) return { plan: 'auto do cockpit desligado (fica o do Claude, perto do fim da janela)' }
+  if (p.ctx === undefined) return { plan: 'contexto sem leitura (atualiza na próxima resposta)' }
+  if (p.ctx < p.soft) return { plan: `abaixo do limite (${kTok(p.ctx)} / ${kTok(p.soft)})` }
+  const over = `${kTok(p.ctx)} ≥ ${kTok(p.soft)}`
+  if (p.busy) return { plan: `${over} · turno em andamento: decide quando acabar` }
+  if (p.typing) return { plan: `${over} · texto na caixa: espera você enviar` }
+  if (p.queued > 0) return { plan: `${over} · ${p.queued} na fila: espera esvaziar` }
+  if (p.doneAt <= p.lastCompactAt)
+    return { plan: p.lastCompactAt ? `${over} · compactou há ${dur(p.now - p.lastCompactAt)}: espera um turno novo` : `${over} · espera o primeiro turno` }
+  if (p.cache?.expiresAt === undefined) return { plan: `${over} · sem leitura do cache ainda` }
+  const left = p.cache.expiresAt - p.now
+  if (!p.cache.isWarm || left <= 0)
+    return {
+      plan: `${over} · cache frio: não compacta sozinho (sairia a preço cheio)`,
+      coldHint: `cache frio: próxima mensagem relê ${kTok(p.cache.recacheTokens ?? p.ctx)} tokens a preço cheio; compactar antes sai mais barato`,
+    }
+  const idle = p.now - p.doneAt
+  const grew = p.ctx - p.base
+  if (grew >= COOL_GROWTH && left <= COOL_LEAD) return { go: 'antes do cache esfriar', plan: `${over} · cache expira em ${mmss(left)} → compactando` }
+  const gap = p.now - p.lastCompactAt
+  if (grew >= AUTO_GROWTH && gap >= AUTO_GAP && idle >= AUTO_IDLE) return { go: `cresceu ${kTok(grew)}`, plan: `${over} · cresceu ${kTok(grew)} → compactando` }
+  const etas: number[] = []
+  if (grew >= COOL_GROWTH) etas.push(left - COOL_LEAD)
+  if (grew >= AUTO_GROWTH) etas.push(Math.max(AUTO_IDLE - idle, AUTO_GAP - gap))
+  const head = `parado há ${mmss(idle)} · cache expira em ${mmss(left)} · ${kTok(p.ctx)}`
+  if (etas.length === 0) return { plan: `${head} · só +${kTok(grew)} desde a última: espera crescer` }
+  return { plan: `${head} → compacta em ${mmss(Math.min(...etas))}` }
+}
+/** Mensagens do sClaude para enviar quando o turno atual acabar ("enviar quando terminar"). */
+const queued: string[] = []
+let lastSubmitAt = 0
+/** Sem conexão (o sClaude avisa): a fila espera. Só na memória: o store é de todos os Claudes. */
+let hold = false
+/** Tarefa atual (última mensagem enviada) e fim do último turno: o sClaude usa no título e na atividade. */
+let task = ''
+let taskAt = 0
+let doneAt = 0
+let doneReason = ''
+const setTask = async ($: { clock: { now: () => Promise<number> } }, text: string) => {
+  if (text.trim() === '' || text.trimStart().startsWith('/')) return
+  task = text
+  taskAt = await $.clock.now()
+}
+
 let startDir = ''
 export const register: Register = on => {
   // ─── Início: comando, painel e relógio ────────────────────────────────────
@@ -182,6 +316,135 @@ export const register: Register = on => {
     if (typeof saved === 'string' && THEMES[saved]) await update($, theme, () => saved)
     const savedRouter = await $.store.get('cockpit.router')
     if (typeof savedRouter === 'boolean') await update($, routerOn, () => savedRouter)
+    // modelo escolhido à mão no sClaude (!opus, ajuste no modal): o router não troca por mensagem
+    if ((await $.env.get('SCLAUDE_ROUTER').catch(() => undefined)) === 'off') await update($, routerOn, () => false)
+    const savedAuto = await $.store.get('cockpit.autoCompactTokens')
+    if (typeof savedAuto === 'number') autoAt = savedAuto
+
+    // ── Ponte com o sClaude: estado num arquivo por terminal; pedidos num arquivo de controle ──
+    const home = await $.env.get('SUPER_CLAUDE_HOME').catch(() => undefined)
+    const term = await $.env.get('SCLAUDE_TERM_ID').catch(() => undefined)
+    const isBusy = async () => (await $.session.info().catch(() => undefined))?.state?.status === 'busy'
+    const typing = async () => ((await $.prompt.read().catch(() => undefined))?.text ?? '').trim() !== ''
+    const compactNow = async (why: string, auto: boolean) => {
+      if (compacting) return
+      if (await isBusy()) {
+        compactPending = why // no meio de um turno não dá: tenta no próximo ciclo
+        return
+      }
+      // automático não atropela o que você está digitando: espera a caixa esvaziar
+      if (auto && (await typing())) return
+      compactPending = ''
+      compacting = true
+      $.ui.status(`cockpit: compactando (${why})`)
+      try {
+        const r = await $.session.compact({ instructions: 'Mantenha o objetivo atual, decisões tomadas, arquivos alterados e próximos passos.' })
+        // registra aqui (o hook session.compact pula a nossa própria chamada)
+        if (r.messages) recordCompaction(await $.clock.now(), auto ? 'cockpit' : 'pedido', r)
+      } catch {
+        if (!auto) compactPending = why // um turno começou no meio: o pedido seu tenta de novo
+      } finally {
+        compacting = false
+        $.ui.status(undefined)
+      }
+    }
+    const bridge = async () => {
+      if (home && term) {
+        const ctlPath = `${home}/cockpit-ctl-${term}.json`
+        type Ctl = { routerOn?: boolean; autoCompactAt?: number; compact?: boolean; submit?: string[]; clearQueue?: boolean; hold?: boolean }
+        const ctl: Ctl | null = await $.fs
+          .read(ctlPath)
+          .then(async text => {
+            await $.fs.remove(ctlPath).catch(() => undefined)
+            return JSON.parse(text) as Ctl
+          })
+          .catch(() => null)
+        if (ctl && typeof ctl.routerOn === 'boolean') {
+          const want = ctl.routerOn
+          await update($, routerOn, () => want)
+          await $.store.set('cockpit.router', want)
+          if (!want) $.ui.status(undefined)
+        }
+        if (ctl && typeof ctl.autoCompactAt === 'number' && (ctl.autoCompactAt === 0 || ctl.autoCompactAt >= AUTO_MIN)) {
+          autoAt = ctl.autoCompactAt
+          await $.store.set('cockpit.autoCompactTokens', autoAt)
+        }
+        if (ctl && typeof ctl.hold === 'boolean') hold = ctl.hold
+        if (ctl?.clearQueue) queued.length = 0
+        if (ctl?.submit?.length) queued.push(...ctl.submit.filter(t => typeof t === 'string' && t.trim() !== ''))
+        if (ctl?.compact) await compactNow('pedido no sClaude', false)
+      }
+      const m = await read($, meter)
+      const now = await $.clock.now()
+      if (measureBase && !compacting && m.ctxTokens !== undefined && doneAt > lastCompactAt) {
+        baseAfterCompact = m.ctxTokens
+        measureBase = false
+      }
+      const ctx = m.ctxTokens ?? 0
+      const busy = await isBusy()
+      const decide = async () =>
+        planCompact({
+          now: await $.clock.now(), ctx: m.ctxTokens, soft: autoAt, busy, typing: !busy && autoAt > 0 && ctx >= autoAt && (await typing()), queued: queued.length,
+          doneAt, lastCompactAt, base: baseAfterCompact, cache: promptCache,
+        })
+      let plan = await decide()
+      if (compactPending) await compactNow(compactPending, false)
+      else if (plan.go && !compacting) await compactNow(plan.go, true)
+      if (compactPending || plan.go) plan = await decide()
+      // fila: uma mensagem por vez, só com o Claude parado (e um respiro para o turno começar) e com conexão
+      if (queued.length > 0 && !hold && !compacting && now - lastSubmitAt > 5_000 && !(await isBusy())) {
+        const text = queued.shift() as string
+        lastSubmitAt = now
+        // o hook prompt.submit não vê o que o próprio plugin envia: classifica aqui
+        await setTask($, text)
+        await routeFor($, text).catch(() => undefined)
+        await $.prompt.submit({ text }).catch(() => queued.unshift(text))
+      }
+      if (!home || !term) return
+      const pc = promptCache
+      const ttlMs = pc ? (pc.ttl === '1h' ? 3_600_000 : 300_000) : undefined
+      const total = sessTok.read + sessTok.write + sessTok.input
+      const cache = {
+        warm: pc ? cacheWarm(now) : undefined,
+        ttlMs,
+        warmUntil: pc?.expiresAt,
+        lastRequestAt: lastRequestAt || undefined,
+        recacheTokens: pc?.recacheTokens,
+        missCauses: pc?.lastMissCauses,
+        lastTurn: turnTok,
+        sessionHitPct: total > 0 ? Math.round((sessTok.read / total) * 100) : undefined,
+      }
+      const snapshot = {
+        at: now,
+        model: await read($, model),
+        effort: await read($, effort),
+        routerOn: await read($, routerOn),
+        route: await read($, route),
+        meter: m,
+        lastUsd: (await read($, turn)).lastUsd,
+        autoCompactAt: autoAt,
+        lastCompactAt,
+        compactPending,
+        queued: [...queued],
+        busy: await isBusy(),
+        theme: await read($, theme),
+        task,
+        taskAt,
+        doneAt,
+        doneReason,
+        account: await read($, account),
+        advisor: await read($, advisor),
+        trees: await read($, trees),
+        agents: (await read($, agents)).slice(-12),
+        cache,
+        compactions,
+        compactPlan: plan.plan,
+        coldHint: plan.coldHint,
+        engineAutoAt,
+        hold,
+      }
+      await $.fs.write(`${home}/cockpit-${term}.json`, JSON.stringify(snapshot)).catch(() => undefined)
+    }
 
     void $.ui.open({ id: PANE, title: 'cockpit', backgroundColor: (THEMES[(await read($, theme))] ?? MIDNIGHT).bg })
     // cada registro isolado: uma falha não derruba os outros
@@ -203,7 +466,7 @@ export const register: Register = on => {
       () =>
         $.command.register({
           name: 'cockpit',
-          description: 'Painel lateral · /cockpit tema <nome> · /cockpit router on|off · /cockpit temas · /tema · /anotar · /anotada · /conselho <pergunta>',
+          description: 'Painel lateral · /cockpit compact · /cockpit auto <150k>|off · /cockpit router on|off · /cockpit tema <nome> · /cockpit temas · /tema · /anotar · /anotada · /conselho <pergunta>',
         }),
     ]
     const failed: string[] = []
@@ -224,8 +487,17 @@ export const register: Register = on => {
     $.clock.every(3_000, () => {
       beat += 1
       void $.clock.now().then(now => update($, tick, () => now))
-      void refreshMeter($)
+      void refreshMeter($).then(() => bridge()).catch(() => undefined)
       if (beat % 4 === 0) void refreshTrees($, startDir)
+      // limite da compactação do próprio Claude: estimativa local (breakdown summary não chama a API)
+      if (beat % 20 === 1)
+        void $.session
+          .usage({ breakdown: 'summary' })
+          .then(u => {
+            const b = u.context.breakdown
+            engineAutoAt = b?.isAutoCompactEnabled ? b.autoCompactThreshold : undefined
+          })
+          .catch(() => undefined)
     })
     void $.clock.now().then(now => update($, tick, () => now))
 
@@ -301,6 +573,18 @@ export const register: Register = on => {
     }
     if (cmd === 'anotar') return { text: `Anotador de prints (cole, marque, copie e cole de volta aqui): ${ANNOTATOR}` }
     if (cmd === 'temas') return { text: `Temas: ${Object.keys(THEMES).join(', ')}` }
+    if (cmd === 'compact') {
+      // o relógio do cockpit compacta em até 3 s, entre turnos (aqui dentro do comando não dá)
+      compactPending = 'pedido /cockpit compact'
+      return { text: 'Compactando em instantes (entre turnos).' }
+    }
+    if (cmd === 'auto' && arg) {
+      const n = arg === 'off' ? 0 : Math.round(Number(arg.replace(/k$/i, '')) * (/k$/i.test(arg) ? 1000 : 1))
+      if (!Number.isFinite(n) || (n !== 0 && n < AUTO_MIN)) return { text: 'Use: /cockpit auto <tokens> (ex.: 150k, mínimo 100k) ou /cockpit auto off' }
+      autoAt = n
+      await $.store.set('cockpit.autoCompactTokens', n)
+      return { text: n ? `Auto-compactar (com o cache quente) depois de ${kTok(n)} tokens de contexto` : 'Auto-compactar do cockpit desligado (fica o do Claude, perto do fim)' }
+    }
     if (cmd === 'router' && (arg === 'on' || arg === 'off')) {
       await update($, routerOn, () => arg === 'on')
       await $.store.set('cockpit.router', arg === 'on')
@@ -313,28 +597,19 @@ export const register: Register = on => {
 
   // ─── Router ───────────────────────────────────────────────────────────────
   on('prompt.submit', async ($, e, next) => {
-    if (!e.command && !e.isMeta && (await read($, routerOn))) {
-      let r = classify(e.text)
-      const prev = await read($, route)
-      const ctxTok = (await read($, meter)).ctxTokens ?? 0
-      const switching = prev !== null && prev.model !== r.model
-      // Trocar de modelo joga fora o cache do prompt: o contexto inteiro vai de novo, sem desconto.
-      if (switching && ctxTok > 60_000 && r.tier !== 'pesado') {
-        $.ui.toast(
-          `Tarefa ${r.tier} → ficaria em ${r.model}·${r.effort}, mas a troca reenviaria ${kTok(ctxTok)} tokens sem cache. ` +
-            `Mantive ${prev.model}·${r.effort}; numa conversa nova sairia mais barato.`,
-          { key: 'cockpit-route', timeoutMs: 9000 },
-        )
-        r = { ...r, model: prev.model, why: 'mantido p/ não perder cache' }
-      } else if (switching && ctxTok > 30_000) {
-        $.ui.toast(
-          `Tarefa ${r.tier} → ${r.model}·${r.effort}. A troca reenvia ${kTok(ctxTok)} tokens de contexto sem cache; ` +
-            `se for virar assunto novo, /clear sai mais barato.`,
-          { key: 'cockpit-route', timeoutMs: 9000 },
-        )
-      }
-      await update($, route, () => r)
-      $.ui.status(`rota ${r.model}·${r.effort} (${r.tier})`)
+    // título da aba: antes do router (que pode levar segundos e volta cedo se desligado)
+    if (!e.command && !e.isMeta) {
+      await setTask($, e.text)
+      await routeFor($, e.text)
+    }
+    return next(e)
+  })
+
+  // fim do turno principal: o sClaude põe um cartão "terminou" (ou "erro") na atividade
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      doneAt = await $.clock.now()
+      doneReason = e.reason
     }
     return next(e)
   })
@@ -343,6 +618,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       const m = await read($, meter)
       await update($, turn, t => ({ ...t, startUsd: m.usd ?? 0 }))
+      turnTok = zeroTok()
     }
     return next(e)
   })
@@ -351,14 +627,42 @@ export const register: Register = on => {
     void refreshMeter($)
     if (e.agentId !== undefined) return yield* next(e)
     const r = (await read($, routerOn)) ? await read($, route) : null
-    const sent = r ? { ...e, model: r.model, effort: r.effort } : e
-    await update($, model, () => sent.model)
-    await update($, effort, () => (sent.effort === undefined ? 'padrão' : String(sent.effort)))
-    return yield* next(sent)
+    const out = r ? { ...e, model: r.hold?.model ?? r.model, effort: r.hold ? (r.hold.effort ?? e.effort) : r.effort } : e
+    await update($, model, () => out.model)
+    await update($, effort, () => (out.effort === undefined ? 'padrão' : String(out.effort)))
+    sent = { model: out.model, effort: out.effort }
+    lastRequestAt = await $.clock.now()
+    const res = yield* next(out)
+    // tokens do pedido: lidos do cache, gravados no cache e novos (sem cache)
+    const u = res.usage
+    if (u) {
+      sent = { model: u.model || out.model, effort: out.effort }
+      const t = turnTok ?? (turnTok = zeroTok())
+      t.read += u.cache_read_input_tokens
+      t.write += u.cache_creation_input_tokens
+      t.input += u.input_tokens
+      sessTok.read += u.cache_read_input_tokens
+      sessTok.write += u.cache_creation_input_tokens
+      sessTok.input += u.input_tokens
+    }
+    return res
+  })
+
+  // ─── Compactações de qualquer origem: histórico, base e relógio da compactação automática ──
+  on('session.compact', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      // a nossa própria chamada ($.session.compact) é registrada em compactNow
+      if (e.agentId === undefined && r.messages && !(e.trigger === 'plugin' && compacting)) recordCompaction(await $.clock.now(), e.trigger, r)
+    } catch {
+      /* só o histórico: a compactação segue */
+    }
+    return r
   })
 
   // ─── Medidas: contexto, custo, limites ────────────────────────────────────
   on('session.measure', async ($, e, next) => {
+    promptCache = e.promptCache
     const m = toMeter(e)
     await update($, meter, () => m)
     await update($, turn, t => ({ ...t, lastUsd: Math.max(0, (m.usd ?? 0) - t.startUsd) }))
@@ -443,8 +747,9 @@ export const register: Register = on => {
           {ctx === undefined ? <Text color={c.muted}>sem leitura ainda</Text> : <Meter pct={ctx} color={ctxColor} />}
           <Row k="tokens" v={`${kTok(m.ctxTokens)} / ${kTok(m.window)}`} />
           <Row k="compactar?" v={advice.text} color={advice.color} />
+          <Row k="auto" v={autoAt ? `depois de ${kTok(autoAt)} · cache quente` : 'desligado'} color={autoAt ? c.text : c.muted} />
           {ctx !== undefined && ctx >= 65 && (
-            <Button label="compactar agora" onPress={() => void $.session.compact()} />
+            <Button label="compactar agora" onPress={() => void (compactPending = 'botão do painel')} />
           )}
         </Section>
 

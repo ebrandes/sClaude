@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import type { Account } from '../shared/types'
 
 /** Tudo que o sClaude guarda fica aqui (estado, imagens, limites, skills baixadas). */
-export const SC_HOME = join(homedir(), '.sclaude')
+// SCLAUDE_HOME: outra pasta de estado (testes, uma segunda instância sem mexer na principal)
+export const SC_HOME = process.env.SCLAUDE_HOME || join(homedir(), '.sclaude')
 mkdirSync(SC_HOME, { recursive: true })
 
 export const IMAGES_DIR = join(SC_HOME, 'images')

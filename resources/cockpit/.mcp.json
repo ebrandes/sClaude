@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "sclaude": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/status.mjs"] }
+  }
+}

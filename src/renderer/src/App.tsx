@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, AppState, Environment, Project, TermSpec } from '../../shared/types'
 import { themeByName } from '../../shared/themes'
+import { ActivityButton } from './components/Activity'
 import { Annotator } from './components/Annotator'
+import { CockpitButton, CockpitPanel } from './components/Cockpit'
+import { VoiceButton } from './components/Voice'
+import { Editable } from './components/Editable'
+import { NetDot } from './components/Net'
 import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
@@ -64,14 +69,27 @@ export function App() {
     [update]
   )
 
+  /** Vai até um terminal de qualquer pasta (notificação, atividade); some se ele já fechou. */
+  const goTo = useCallback(
+    (id: string) => {
+      const p = state?.projects.find(x => x.terms.some(t => t.id === id))
+      if (!p) return
+      update(s => ({ ...s, activeProject: p.id }))
+      setActiveTerm(id)
+      setMaxed(m => (m ? id : m))
+      setTimeout(() => focusTerm(id), 0)
+    },
+    [state, update]
+  )
+  useEffect(() => window.sc.onFocus(goTo), [goTo])
+
+  // a tarefa atual vira o título da aba, a menos que você tenha dado um nome
   useEffect(
     () =>
-      window.sc.onFocus(id => {
-        const p = state?.projects.find(x => x.terms.some(t => t.id === id))
-        if (p) update(s => ({ ...s, activeProject: p.id }))
-        setActiveTerm(id)
-      }),
-    [state, update]
+      window.sc.onTask(({ id, title }) =>
+        update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id && !t.titleManual ? { ...t, title } : t)) })) }))
+      ),
+    [update]
   )
 
   const theme = useMemo(() => themeByName(state?.theme ?? 'terminal'), [state?.theme])
@@ -108,6 +126,10 @@ export function App() {
     if (maxed === id) setMaxed(null)
     if (activeTerm === id) setActiveTerm(null)
   }
+
+  const renameTerm = (id: string, title: string): void =>
+    update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id ? { ...t, title, titleManual: true } : t)) })) }))
+  const renameProject = (id: string, name: string): void => update(s => ({ ...s, projects: s.projects.map(p => (p.id === id ? { ...p, name } : p)) }))
 
   const removeProject = (id: string): void => {
     const p = state?.projects.find(x => x.id === id)
@@ -189,7 +211,8 @@ export function App() {
     }
     return maxed && p.terms.some(t => t.id === maxed) ? p.terms.filter(t => t.id === maxed) : p.terms
   }
-  const act = activeTerm ? state.projects.flatMap(p => p.terms).find(t => t.id === activeTerm) : undefined
+  // ao abrir o app nenhum terminal tem foco ainda: vale o primeiro do projeto aberto (o da aba)
+  const act = (activeTerm ? state.projects.flatMap(p => p.terms).find(t => t.id === activeTerm) : undefined) ?? project?.terms[0]
   const quick = (agent: TermSpec['agent']): void => {
     if (!project) {
       void addProject()
@@ -198,6 +221,9 @@ export function App() {
     openTerm({ id: newId(), title: agent, agent, account: agent === 'claude' ? state.account : undefined, sessionId: agent === 'claude' ? crypto.randomUUID() : undefined })
   }
   const shells = state.projects.reduce((n, p) => n + p.terms.length, 0)
+  // painel lateral do cockpit: aberto/fechado fica no estado do app (vale para o terminal ativo)
+  const panel = !!state.prefs?.cockpitPanel
+  const togglePanel = (): void => update(s => ({ ...s, prefs: { ...s.prefs, cockpitPanel: !s.prefs?.cockpitPanel } }))
 
   return (
     <div className={`app ${isMac ? 'mac' : 'win'}`}>
@@ -207,8 +233,12 @@ export function App() {
         </span>
         <span className="crumb">{project ? project.path : ''}</span>
         <span className="grow" />
+        <NetDot />
         {project && (
           <>
+            <ActivityButton onOpen={goTo} />
+            <VoiceButton termId={act ? act.id : null} />
+            <CockpitButton spec={act} open={panel} onToggle={togglePanel} />
             <button className={`ico ${tabs ? '' : 'on'}`} title="Grade / abas" onClick={() => update(s => ({ ...s, view: tabs ? 'grid' : 'tabs' }))}>
               {tabs ? '▮▮▮' : '▭'}
             </button>
@@ -226,6 +256,8 @@ export function App() {
           onSelectProject={id => update(s => ({ ...s, activeProject: id }))}
           onAddProject={() => void addProject()}
           onRemoveProject={removeProject}
+          onRenameProject={renameProject}
+          onRenameTerm={renameTerm}
           onSelectTerm={(pid, tid) => {
             update(s => ({ ...s, activeProject: pid }))
             setActiveTerm(tid)
@@ -253,7 +285,7 @@ export function App() {
                   title={t.why?.join('\n')}
                 >
                   <Dot s={statuses.get(t.id)} />
-                  <span className="tab-name">{t.title}</span>
+                  <Editable className="tab-name" value={t.title} onSave={v => renameTerm(t.id, v)} />
                   <span
                     className="tab-x"
                     onClick={e => {
@@ -316,6 +348,7 @@ export function App() {
             )}
           </div>
         </main>
+        {panel && project && act?.agent === 'claude' && <CockpitPanel key={act.id} spec={act} onClose={togglePanel} />}
       </div>
       <footer className="status">
         <span>
@@ -325,7 +358,22 @@ export function App() {
         <span className="grow" />
         <span className="muted">{project ? `${project.name} · ${act ? (act.agent === 'claude' ? accountLabel(act.account) + (act.model ? ` · ${act.model}` : '') : act.agent) : '-'}` : isMac ? '⌘T nova tarefa · ⌘O pasta' : 'ctrl+shift+t nova tarefa · ctrl+shift+o pasta'}</span>
       </footer>
-      {newTask && project && <NewTask cwd={project.path} env={env} account={state.account} onOpen={s => openTerm(s)} onCancel={() => setNewTask(false)} />}
+      {newTask && project && (
+        <NewTask
+          cwd={project.path}
+          projectId={project.id}
+          env={env}
+          account={state.account}
+          onOpen={s => openTerm(s)}
+          onSend={(id, text) => {
+            // terminal já aberto: a tarefa entra na fila do cockpit e sai quando o Claude estiver parado
+            void window.sc.cockpitSend(id, { submit: [text] })
+            setNewTask(false)
+            goTo(id)
+          }}
+          onCancel={() => setNewTask(false)}
+        />
+      )}
       {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
     </div>
   )
