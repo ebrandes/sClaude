@@ -29,6 +29,8 @@ const api = {
   voiceInfo: (): Promise<VoiceInfo> => ipcRenderer.invoke('voice:info'),
   transcribe: (wavBase64: string, opts: TranscribeOpts): Promise<string> => ipcRenderer.invoke('voice:transcribe', wavBase64, opts),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
+  /** Abre no navegador padrão (o main só aceita http/https). */
+  openUrl: (url: string): Promise<boolean> => ipcRenderer.invoke('url:open', url),
   pathOf: (f: File): string => webUtils.getPathForFile(f),
   setBg: (color: string, symbol?: string): void => ipcRenderer.send('window:bg', color, symbol),
   activity: (): Promise<ActivityItem[]> => ipcRenderer.invoke('activity:list'),

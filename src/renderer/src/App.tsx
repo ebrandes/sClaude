@@ -7,16 +7,22 @@ import { Annotator } from './components/Annotator'
 import { CockpitButton, CockpitPanel } from './components/Cockpit'
 import { VoiceButton } from './components/Voice'
 import { Editable } from './components/Editable'
+import { LinksButton } from './components/Links'
 import { NetDot } from './components/Net'
 import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
-import { disposeTerm, focusTerm, setTermTheme, useStatuses, writeInput } from './termhost'
+import { disposeTerm, focusTerm, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
 import { accountLabel, accountList, accountNames, applyTheme, basename, newId, quotePath } from './util'
 
 const isMac = window.sc.platform === 'darwin'
 /** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
 const isMod = (e: KeyboardEvent): boolean => (isMac ? e.metaKey : e.ctrlKey && e.shiftKey)
+
+/** Terminais da pasta fora os arquivados (estes ficam só na lista de arquivados). */
+const live = (p: Project): TermSpec[] => p.terms.filter(t => !t.archived)
+/** Uso conta no máximo uma vez por minuto por terminal (lista de frequentes). */
+const USE_EVERY_MS = 60_000
 
 function cols(n: number): number {
   return n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4
@@ -31,6 +37,8 @@ export function App() {
   const [accounts, setAccounts] = useState(false)
   const [annot, setAnnot] = useState<{ termId: string; src: string } | null>(null)
   const restored = useRef(new Set<string>())
+  const search = useRef<HTMLInputElement>(null)
+  const usedAt = useRef(new Map<string, number>())
   const statuses = useStatuses()
 
   // contas, CLIs, skills: a cada 30 s e logo depois de mexer nas contas
@@ -69,10 +77,28 @@ export function App() {
     [update]
   )
 
+  /** Mapeia um terminal (por id) em todas as pastas. */
+  const patchTerm = useCallback(
+    (id: string, fn: (t: TermSpec) => TermSpec) => update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id ? fn(t) : t)) })) })),
+    [update]
+  )
+
+  // foco ou digitação num terminal: conta para a lista de frequentes
+  useEffect(
+    () =>
+      setUsedListener(id => {
+        const now = Date.now()
+        if (now - (usedAt.current.get(id) ?? 0) < USE_EVERY_MS) return
+        usedAt.current.set(id, now)
+        patchTerm(id, t => ({ ...t, uses: (t.uses ?? 0) + 1, lastUsed: now }))
+      }),
+    [patchTerm]
+  )
+
   /** Vai até um terminal de qualquer pasta (notificação, atividade); some se ele já fechou. */
   const goTo = useCallback(
     (id: string) => {
-      const p = state?.projects.find(x => x.terms.some(t => t.id === id))
+      const p = state?.projects.find(x => x.terms.some(t => t.id === id && !t.archived))
       if (!p) return
       update(s => ({ ...s, activeProject: p.id }))
       setActiveTerm(id)
@@ -127,13 +153,32 @@ export function App() {
     if (activeTerm === id) setActiveTerm(null)
   }
 
-  const renameTerm = (id: string, title: string): void =>
-    update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id ? { ...t, title, titleManual: true } : t)) })) }))
+  const renameTerm = (id: string, title: string): void => patchTerm(id, t => ({ ...t, title, titleManual: true }))
+
+  /** Arquivar: fecha o processo como o ×, mas o terminal fica guardado (restaurar continua a conversa). */
+  const archiveTerm = (id: string): void => {
+    disposeTerm(id)
+    restored.current.add(id)
+    patchTerm(id, t => ({ ...t, archived: true }))
+    if (maxed === id) setMaxed(null)
+    if (activeTerm === id) setActiveTerm(null)
+  }
+  const restoreTerm = (id: string): void => {
+    const p = state?.projects.find(x => x.terms.some(t => t.id === id))
+    if (!p) return
+    // reabre com --resume (o mesmo caminho de quando o app abre)
+    restored.current.add(id)
+    update(s => ({ ...s, activeProject: p.id, projects: s.projects.map(x => ({ ...x, terms: x.terms.map(t => (t.id === id ? { ...t, archived: undefined } : t)) })) }))
+    setActiveTerm(id)
+    setMaxed(null)
+  }
+  const clearArchived = (): void => update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => !t.archived) })) }))
   const renameProject = (id: string, name: string): void => update(s => ({ ...s, projects: s.projects.map(p => (p.id === id ? { ...p, name } : p)) }))
 
   const removeProject = (id: string): void => {
     const p = state?.projects.find(x => x.id === id)
-    if (p?.terms.length && !confirm(`Fechar os ${p.terms.length} terminais de ${p.name}?`)) return
+    const n = p ? live(p).length : 0
+    if (n && !confirm(`Fechar os ${n} terminais de ${p!.name}?`)) return
     p?.terms.forEach(t => disposeTerm(t.id))
     update(s => {
       const projects = s.projects.filter(x => x.id !== id)
@@ -157,8 +202,14 @@ export function App() {
     const k = (e: KeyboardEvent): void => {
       if (!isMod(e)) return
       const key = e.key.toLowerCase()
-      const terms = project?.terms ?? []
-      if (key === 't') {
+      const terms = project ? live(project) : []
+      if (key === 'p') {
+        // busca de pastas e terminais (barra lateral)
+        e.preventDefault()
+        e.stopPropagation()
+        search.current?.focus()
+        search.current?.select()
+      } else if (key === 't') {
         e.preventDefault()
         if (project) setNewTask(true)
         else void addProject()
@@ -210,16 +261,16 @@ export function App() {
 
   const tabs = (state.view ?? 'tabs') === 'tabs'
   /** Nas abas: o terminal ativo se for desta pasta, senão o primeiro. */
-  const current = (p: Project): TermSpec | undefined => p.terms.find(t => t.id === activeTerm) ?? p.terms[0]
+  const current = (p: Project): TermSpec | undefined => live(p).find(t => t.id === activeTerm) ?? live(p)[0]
   const visibleTerms = (p: Project): TermSpec[] => {
     if (tabs) {
       const c = current(p)
       return c ? [c] : []
     }
-    return maxed && p.terms.some(t => t.id === maxed) ? p.terms.filter(t => t.id === maxed) : p.terms
+    return maxed && live(p).some(t => t.id === maxed) ? live(p).filter(t => t.id === maxed) : live(p)
   }
   // ao abrir o app nenhum terminal tem foco ainda: vale o primeiro do projeto aberto (o da aba)
-  const act = (activeTerm ? state.projects.flatMap(p => p.terms).find(t => t.id === activeTerm) : undefined) ?? project?.terms[0]
+  const act = (activeTerm ? state.projects.flatMap(live).find(t => t.id === activeTerm) : undefined) ?? (project ? live(project)[0] : undefined)
   const quick = (agent: TermSpec['agent']): void => {
     if (!project) {
       void addProject()
@@ -227,7 +278,7 @@ export function App() {
     }
     openTerm({ id: newId(), title: agent, agent, account: agent === 'claude' ? state.account : undefined, sessionId: agent === 'claude' ? crypto.randomUUID() : undefined })
   }
-  const shells = state.projects.reduce((n, p) => n + p.terms.length, 0)
+  const shells = state.projects.reduce((n, p) => n + live(p).length, 0)
   // painel lateral do cockpit: aberto/fechado fica no estado do app (vale para o terminal ativo)
   const panel = !!state.prefs?.cockpitPanel
   const togglePanel = (): void => update(s => ({ ...s, prefs: { ...s.prefs, cockpitPanel: !s.prefs?.cockpitPanel } }))
@@ -243,6 +294,7 @@ export function App() {
         <NetDot />
         {project && (
           <>
+            <LinksButton termId={act ? act.id : null} />
             <ActivityButton onOpen={goTo} />
             <VoiceButton termId={act ? act.id : null} />
             <CockpitButton spec={act} open={panel} onToggle={togglePanel} />
@@ -265,6 +317,13 @@ export function App() {
           onRemoveProject={removeProject}
           onRenameProject={renameProject}
           onRenameTerm={renameTerm}
+          searchRef={search}
+          onFav={id => patchTerm(id, t => ({ ...t, fav: !t.fav }))}
+          onFavOnly={() => update(s => ({ ...s, prefs: { ...s.prefs, favOnly: !s.prefs?.favOnly } }))}
+          onArchive={archiveTerm}
+          onRestore={restoreTerm}
+          onClearArchived={clearArchived}
+          onProjectUrl={(id, url) => update(s => ({ ...s, projects: s.projects.map(p => (p.id === id ? { ...p, url } : p)) }))}
           onSelectTerm={(pid, tid) => {
             update(s => ({ ...s, activeProject: pid }))
             setActiveTerm(tid)
@@ -279,9 +338,9 @@ export function App() {
           onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
         />
         <main className="main">
-          {tabs && project && project.terms.length > 0 && (
+          {tabs && project && live(project).length > 0 && (
             <div className="tabs">
-              {project.terms.map(t => (
+              {live(project).map(t => (
                 <div
                   key={t.id}
                   className={`tab ${t.id === current(project)?.id ? 'on' : ''}`}
@@ -316,7 +375,7 @@ export function App() {
               const shown = p.id === state.activeProject
               return (
                 <div key={p.id} className={`grid ${tabs ? 'tabbed' : ''}`} style={{ display: shown ? 'grid' : 'none', gridTemplateColumns: `repeat(${tabs ? 1 : cols(vis.length)}, minmax(0, 1fr))` }}>
-                  {p.terms.map(t => (
+                  {live(p).map(t => (
                     <TermPane
                       key={t.id}
                       spec={t}
@@ -333,7 +392,7 @@ export function App() {
                       onImage={src => setAnnot({ termId: t.id, src })}
                     />
                   ))}
-                  {shown && p.terms.length === 0 && (
+                  {shown && live(p).length === 0 && (
                     <div className="blank">
                       <p>
                         <b>❯</b> {p.name}

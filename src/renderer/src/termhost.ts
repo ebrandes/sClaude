@@ -82,9 +82,74 @@ export function useStatuses(): Map<string, TermStatus> {
   return status
 }
 
+/**
+ * Links (http/https) na tela e no histórico, do mais novo ao mais antigo, sem repetir (até 50).
+ * `rows` limita às últimas linhas (a contagem periódica não lê as 10 mil do histórico).
+ */
+const LINK_RE = /https?:\/\/[^\s"'<>`│─]+/g
+const LINKS_MAX = 50
+export function linksOf(id: string, rows = Infinity): string[] {
+  const term = hosts.get(id)?.term
+  if (!term) return []
+  const b = term.buffer.active
+  const out: string[] = []
+  const seen = new Set<string>()
+  // de baixo para cima, juntando as linhas quebradas (isWrapped = continuação da de cima)
+  let text = ''
+  const stop = Math.max(0, b.length - rows)
+  for (let y = b.length - 1; y >= stop && out.length < LINKS_MAX; y--) {
+    const line = b.getLine(y)
+    if (!line) continue
+    text = line.translateToString(true) + text
+    if (line.isWrapped) continue
+    const found = text.match(LINK_RE) ?? []
+    text = ''
+    for (let i = found.length - 1; i >= 0; i--) {
+      const u = found[i]!.replace(/[.,;:!?)\]}'"]+$/, '')
+      if (u.length > 10 && !seen.has(u)) {
+        seen.add(u)
+        out.push(u)
+      }
+    }
+  }
+  return out.slice(0, LINKS_MAX)
+}
+
+/** Quantos links cada terminal tem nas últimas linhas (recontado no máximo a cada 2 s depois de chegar saída). */
+const linkCount = new Map<string, number>()
+const linkTimer = new Map<string, number>()
+const LINK_SCAN_MS = 2000
+const LINK_COUNT_ROWS = 2000
+function scheduleLinks(id: string): void {
+  if (linkTimer.has(id)) return
+  linkTimer.set(
+    id,
+    window.setTimeout(() => {
+      linkTimer.delete(id)
+      const n = linksOf(id, LINK_COUNT_ROWS).length
+      if ((linkCount.get(id) ?? 0) === n) return
+      linkCount.set(id, n)
+      bump()
+    }, LINK_SCAN_MS)
+  )
+}
+export function useLinkCount(id: string | undefined): number {
+  useStatuses()
+  return id ? (linkCount.get(id) ?? 0) : 0
+}
+
+/** Terminal usado (foco ou digitação): o App conta para a lista de frequentes. */
+let onUsed: ((id: string) => void) | undefined
+export function setUsedListener(fn: (id: string) => void): void {
+  onUsed = fn
+}
+
 window.sc.onTerm(e => {
   const h = hosts.get(e.id)
-  if (e.data && h) h.term.write(e.data)
+  if (e.data && h) {
+    h.term.write(e.data)
+    scheduleLinks(e.id)
+  }
   if (e.status) setStatus(e.id, e.status)
   if (e.exitCode !== undefined && progress.delete(e.id)) bump()
   if (e.exitCode !== undefined && h) h.term.write(`\r\n\x1b[2m[processo saiu: ${e.exitCode}] Enter reabre.\x1b[0m\r\n`)
@@ -166,6 +231,7 @@ function create(spec: TermSpec): Host {
       return
     }
     window.sc.write(spec.id, d)
+    onUsed?.(spec.id)
   })
   term.onBell(() => {
     setStatus(spec.id, 'waiting')
@@ -197,7 +263,10 @@ export function attach(spec: TermSpec, cwd: string, container: HTMLElement, rest
   if (h.el.parentElement !== container) container.appendChild(h.el)
   if (!h.term.element) {
     h.term.open(h.el)
-    h.term.textarea?.addEventListener('focus', () => h!.caret.classList.remove('blur'))
+    h.term.textarea?.addEventListener('focus', () => {
+      h!.caret.classList.remove('blur')
+      onUsed?.(spec.id)
+    })
     h.term.textarea?.addEventListener('blur', () => h!.caret.classList.add('blur'))
   }
   refit(spec.id)
@@ -241,6 +310,9 @@ export function disposeTerm(id: string): void {
   hosts.get(id)?.term.dispose()
   hosts.delete(id)
   status.delete(id)
+  linkCount.delete(id)
+  clearTimeout(linkTimer.get(id))
+  linkTimer.delete(id)
   bump()
 }
 

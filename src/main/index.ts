@@ -294,6 +294,20 @@ function ipc(): void {
     const proj = state.projects.find(x => x.id === projectId)
     return proj ? { ...p, overview: overview(proj), reuse: reuseFor(p, proj) } : p
   })
+  // links do terminal e site do projeto: só http/https vão para o navegador padrão
+  ipcMain.handle('url:open', (_e, url: string) => {
+    let u: URL
+    try {
+      u = new URL(String(url))
+    } catch {
+      return false
+    }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false
+    log(`abrir link: ${u.href}`)
+    // SCLAUDE_NO_BROWSER (testes): só anota no log, não abre o navegador
+    if (!process.env.SCLAUDE_NO_BROWSER) void shell.openExternal(u.href)
+    return true
+  })
   ipcMain.handle('image:save', (_e, b64: string) => saveImage(b64))
   ipcMain.handle('cockpit:get', (_e, id: string) => readCockpit(id))
   ipcMain.handle('cockpit:send', (_e, id: string, patch: CockpitCtl) => sendCockpit(id, patch))
