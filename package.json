@@ -1,7 +1,7 @@
 {
   "name": "sclaude",
   "version": "0.1.0",
-  "description": "sClaude: terminal desktop para Claude Code e OpenCode,, imagens anotadas e voz local.",
+  "description": "sClaude: terminal desktop para Claude Code e OpenCode, imagens anotadas e voz local.",
   "main": "./out/main/index.js",
   "private": true,
   "license": "MIT",
