@@ -17,7 +17,12 @@ interface Host {
   opened: boolean
   /** Última posição desenhada do cursor. */
   pos?: string
+  /** Seleção com Shift+setas (shell): ponta fixa e ponta que anda, em células lineares do buffer. */
+  sel?: { anchor: number; head: number }
 }
+
+export type CursorShape = 'bar' | 'block' | 'underline'
+let cursorShape: CursorShape = 'block'
 
 /** Tamanho de uma célula em px (API interna do xterm, estável há anos). */
 function cell(term: Terminal): { w: number; h: number } | null {
@@ -30,8 +35,8 @@ function cursorHidden(term: Terminal): boolean {
 }
 
 /**
- * Cursor em bloco que desliza até a posição nova (em vez de pular), pisca parado e
- * fica vazado sem foco. Esconde quando o programa esconde o cursor.
+ * Cursor (bloco, barra ou sublinhado: classe no .caret) que desliza até a posição nova (em vez
+ * de pular), pisca parado e fica vazado sem foco. Esconde quando o programa esconde o cursor.
  */
 function moveCaret(h: Host): void {
   const c = cell(h.term)
@@ -48,7 +53,11 @@ function moveCaret(h: Host): void {
   if (pos === h.pos) return
   h.pos = pos
   h.caret.style.transform = `translate(${pos})`
-  // digitando: para de piscar até ficar parado
+  typing(h)
+}
+
+/** Digitando: para de piscar até ficar parado. */
+function typing(h: Host): void {
   h.caret.classList.remove('idle')
   clearTimeout((h.caret as unknown as { t?: number }).t)
   ;(h.caret as unknown as { t?: number }).t = window.setTimeout(() => h.caret.classList.add('idle'), 500)
@@ -182,7 +191,7 @@ function create(spec: TermSpec): Host {
     fontSize: 13.5,
     lineHeight: 1.15,
     cursorBlink: false,
-    cursorStyle: 'block',
+    cursorStyle: cursorShape,
     cursorInactiveStyle: 'none',
     allowProposedApi: true,
     scrollback: 10000,
@@ -194,7 +203,7 @@ function create(spec: TermSpec): Host {
   const el = document.createElement('div')
   el.className = 'xterm-host'
   const caret = document.createElement('div')
-  caret.className = 'caret idle'
+  caret.className = `caret idle ${cursorShape}`
   el.appendChild(caret)
   term.attachCustomKeyEventHandler(ev => {
     // Shift+Enter: nova linha (como o /terminal-setup faz); Ctrl+Enter: envia.
@@ -207,6 +216,10 @@ function create(spec: TermSpec): Host {
       return false
     }
     if (ev.type !== 'keydown') return true
+    // shell: Shift+setas/Home/End seleciona a partir do cursor (o Claude usa essas teclas no editor dele)
+    if (spec.agent === 'shell' && shiftSelect(host, ev)) return false
+    // soltar e apertar o Shift de novo continua a mesma seleção
+    if (!MODS.has(ev.key) && (!ev.shiftKey || !(ev.key in NAV))) host.sel = undefined
     // Ctrl+V: deixa o navegador colar (evento paste). Assim imagem abre o anotador e texto
     // entra com bracketed paste; sem isso o xterm mandaria só ^V para o processo.
     if (!isMac && ev.ctrlKey && !ev.altKey && ev.key.toLowerCase() === 'v') return false
@@ -238,6 +251,9 @@ function create(spec: TermSpec): Host {
     window.sc.bell(spec.id)
   })
   term.onResize(({ cols, rows }) => window.sc.resize(spec.id, cols, rows))
+  term.onSelectionChange(() => {
+    if (!term.hasSelection()) host.sel = undefined
+  })
   const host: Host = { term, fit, el, caret, opened: false }
   let raf = 0
   const sched = (): void => {
@@ -248,6 +264,54 @@ function create(spec: TermSpec): Host {
   term.onRender(sched)
   term.onScroll(sched)
   return host
+}
+
+const MODS = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+const NAV: Record<string, true> ={ ArrowLeft: true, ArrowRight: true, ArrowUp: true, ArrowDown: true, Home: true, End: true }
+
+/**
+ * Shift+seta: estende a seleção do xterm a partir do cursor, em vez de mandar o código da tecla.
+ * Posições lineares (linha do buffer × colunas + coluna); a seleção vai da menor à maior.
+ */
+function shiftSelect(h: Host, ev: KeyboardEvent): boolean {
+  if (!ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !(ev.key in NAV)) return false
+  const { term } = h
+  const b = term.buffer.active
+  const cols = term.cols
+  if (!h.sel || !term.hasSelection()) {
+    const at = (b.baseY + b.cursorY) * cols + b.cursorX
+    h.sel = { anchor: at, head: at }
+  }
+  const max = b.length * cols
+  let head = h.sel.head
+  const row = Math.floor(head / cols)
+  if (ev.key === 'ArrowLeft') head -= 1
+  else if (ev.key === 'ArrowRight') head += 1
+  else if (ev.key === 'ArrowUp') head -= cols
+  else if (ev.key === 'ArrowDown') head += cols
+  else if (ev.key === 'Home') head = row * cols
+  else head = row * cols + (b.getLine(row)?.translateToString(true).length ?? 0)
+  head = Math.max(0, Math.min(max, head))
+  h.sel.head = head
+  const from = Math.min(h.sel.anchor, head)
+  const len = Math.abs(head - h.sel.anchor)
+  const sel = h.sel
+  if (len === 0) term.clearSelection()
+  else term.select(from % cols, Math.floor(from / cols), len)
+  // clearSelection/select disparam onSelectionChange, que limparia a âncora
+  h.sel = sel
+  return true
+}
+
+/** Formato do cursor em todos os terminais (Ctrl+Shift+U troca; fica em prefs.cursor). */
+export function setCursorShape(shape: CursorShape): void {
+  cursorShape = shape
+  for (const h of hosts.values()) {
+    h.caret.classList.remove('bar', 'block', 'underline')
+    h.caret.classList.add(shape)
+    h.term.options.cursorStyle = shape
+    typing(h)
+  }
 }
 
 const cwdOf = new Map<string, string>()

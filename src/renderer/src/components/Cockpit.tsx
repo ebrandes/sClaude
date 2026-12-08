@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import type { CockpitCtl, CockpitState, TermSpec } from '../../../shared/types'
+import type { CockpitCtl, CockpitState, NetState, Scheduled, TermSpec } from '../../../shared/types'
 import { accountLabel } from '../util'
 
 // limite suave da compactação automática; abaixo de 100k não compensa (sistema + ferramentas + resumo)
@@ -28,6 +28,34 @@ function dur(ms: number): string {
   return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}min` : `${m}min`
 }
 const hhmm = (t: number): string => new Date(t).toTimeString().slice(0, 5)
+/** Valor do datetime-local (hora local, sem segundos). */
+const localInput = (t: number): string => {
+  const d = new Date(t - new Date(t).getTimezoneOffset() * 60_000)
+  return d.toISOString().slice(0, 16)
+}
+/** "hoje 14:30" · "amanhã 09:00" · "12/12 09:00" */
+function when(t: number): string {
+  const d = new Date(t)
+  const day = new Date(d).setHours(0, 0, 0, 0)
+  const today = new Date().setHours(0, 0, 0, 0)
+  const name = day === today ? 'hoje' : day - today === 86_400_000 ? 'amanhã' : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
+  return `${name} ${hhmm(t)}`
+}
+const tomorrow9 = (): number => {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  return d.setHours(9, 0, 0, 0)
+}
+
+/** Conexão como o main vê (o ponto da barra de título). */
+function useOnline(): boolean {
+  const [net, setNet] = useState<NetState | null>(null)
+  useEffect(() => {
+    void window.sc.net().then(s => s && setNet(s))
+    return window.sc.onNet(setNet)
+  }, [])
+  return net?.online !== false
+}
 
 function Bar({ pct, color }: { pct: number; color: string }) {
   return (
@@ -97,8 +125,9 @@ function Kv({ k, children, color }: { k: string; children: ReactNode; color?: st
  * modelo, contexto e compactação, cache, limites, advisor, worktrees, subagentes e a fila.
  * Fala com o plugin por arquivo (main/cockpit.ts).
  */
-export function CockpitPanel({ spec, onClose }: { spec: TermSpec; onClose: () => void }) {
+export function CockpitPanel({ spec, onClose, scheduled, onSchedule, onUnschedule }: { spec: TermSpec; onClose: () => void; scheduled: Scheduled[]; onSchedule: (text: string, at: number) => void; onUnschedule: (id: string) => void }) {
   const [st, setSt] = useCockpit(spec.id)
+  const online = useOnline()
   const [sent, setSent] = useState('')
   const [draft, setDraft] = useState('')
   const [now, setNow] = useState(Date.now())
@@ -108,6 +137,22 @@ export function CockpitPanel({ spec, onClose }: { spec: TermSpec; onClose: () =>
   }, [])
 
   const live = st !== null && now - st.at < 15_000
+  // agendar: junto da fila; a lista aparece mesmo sem sinal do cockpit (para cancelar)
+  const sched = (
+    <Schedule
+      live={live}
+      online={online}
+      now={now}
+      items={scheduled}
+      draft={live ? draft : ''}
+      onSchedule={(at: number) => {
+        onSchedule(draft.trim(), at)
+        setDraft('')
+        setSent(`agendada para ${when(at)}`)
+      }}
+      onCancel={onUnschedule}
+    />
+  )
   const send = (patch: CockpitCtl, note: string): void => {
     setSent(note)
     void window.sc.cockpitSend(spec.id, patch)
@@ -129,21 +174,24 @@ export function CockpitPanel({ spec, onClose }: { spec: TermSpec; onClose: () =>
         </button>
       </div>
       {!live ? (
-        <div className="pop-empty">
-          <b>sem sinal do cockpit</b>
-          <span className="muted">
-            {st ? `último sinal há ${ago(st.at)}: o Claude deste terminal parou?` : 'o plugin grava o estado a cada 3 s depois que o Claude abre. Se continuar assim, o plugin não carregou: veja /plugin no terminal.'}
-          </span>
-        </div>
+        <>
+          <div className="pop-empty">
+            <b>sem sinal do cockpit</b>
+            <span className="muted">
+              {st ? `último sinal há ${ago(st.at)}: o Claude deste terminal parou?` : 'o plugin grava o estado a cada 3 s depois que o Claude abre. Se continuar assim, o plugin não carregou: veja /plugin no terminal.'}
+            </span>
+          </div>
+          {scheduled.length > 0 && <div className="cp-sec">{sched}</div>}
+        </>
       ) : (
-        <Body st={st} now={now} send={send} draft={draft} setDraft={setDraft} spec={spec} />
+        <Body st={st} now={now} send={send} draft={draft} setDraft={setDraft} spec={spec} sched={sched} />
       )}
       <div className="pop-foot muted">{sent || (st ? `atualizado há ${ago(st.at)}` : '')}</div>
     </aside>
   )
 }
 
-function Body(p: { st: CockpitState; now: number; send: (patch: CockpitCtl, note: string) => void; draft: string; setDraft: (s: string) => void; spec: TermSpec }) {
+function Body(p: { st: CockpitState; now: number; send: (patch: CockpitCtl, note: string) => void; draft: string; setDraft: (s: string) => void; spec: TermSpec; sched: ReactNode }) {
   const { st, now, send, draft, setDraft } = p
   const pct = st.meter.ctxPct
   const c = st.cache
@@ -353,7 +401,70 @@ function Body(p: { st: CockpitState; now: number; send: (patch: CockpitCtl, note
             }
           }}
         />
+        {p.sched}
       </Sec>
+    </div>
+  )
+}
+
+/**
+ * Agendar o texto da fila para uma hora (o main manda na hora certa, com conexão e o terminal
+ * aberto) e a lista das agendadas deste terminal, com ✕ para cancelar.
+ */
+function Schedule(p: { live: boolean; online: boolean; now: number; items: Scheduled[]; draft: string; onSchedule: (at: number) => void; onCancel: (id: string) => void }) {
+  const [custom, setCustom] = useState('')
+  const [err, setErr] = useState('')
+  const can = !!p.draft.trim()
+  const go = (at: number): void => {
+    if (!can) return setErr('escreva a mensagem acima primeiro')
+    if (!(at > Date.now())) return setErr('escolha uma hora no futuro')
+    setErr('')
+    setCustom('')
+    p.onSchedule(at)
+  }
+  const items = [...p.items].sort((a, b) => a.at - b.at)
+  return (
+    <div className="cp-sched">
+      {p.live && (
+        <div className="pop-row">
+          <span className="muted">agendar</span>
+          <button disabled={!can} title="Mandar o texto acima daqui a 15 minutos" onClick={() => go(Date.now() + 15 * 60_000)}>
+            15 min
+          </button>
+          <button disabled={!can} title="Mandar o texto acima daqui a 1 hora" onClick={() => go(Date.now() + 60 * 60_000)}>
+            1 h
+          </button>
+          <button disabled={!can} title="Mandar o texto acima amanhã às 9h" onClick={() => go(tomorrow9())}>
+            amanhã 9h
+          </button>
+        </div>
+      )}
+      {p.live && (
+        <div className="pop-row">
+          <input type="datetime-local" value={custom} min={localInput(p.now)} onChange={e => setCustom(e.target.value)} />
+          <button disabled={!can || !custom} onClick={() => go(new Date(custom).getTime())}>
+            agendar
+          </button>
+        </div>
+      )}
+      {err && <span className="cp-hint">{err}</span>}
+      {items.map(m => {
+        const due = m.at <= p.now
+        const wait = !due ? '' : !p.online ? 'aguardando conexão' : !p.live ? 'aguardando terminal' : 'enviando…'
+        return (
+          <div key={m.id} className="kv sched-item">
+            <span className="cp-line" title={m.text}>
+              <span style={{ color: due ? 'var(--warn)' : 'var(--accent2)' }}>{when(m.at)}</span> {m.text}
+            </span>
+            <span className="cp-v">
+              {wait && <span className="muted">{wait} </span>}
+              <button className="mini" title="Cancelar" onClick={() => p.onCancel(m.id)}>
+                ✕
+              </button>
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }

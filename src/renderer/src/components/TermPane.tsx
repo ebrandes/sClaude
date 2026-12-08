@@ -53,9 +53,11 @@ export function TermPane(props: {
     const el = box.current
     if (!el) return
     const onPaste = (e: ClipboardEvent): void => {
-      // texto copiado de um app que também põe uma imagem junto (Word, planilha): cola o texto
-      if (e.clipboardData?.getData('text/plain')) return
       const item = [...(e.clipboardData?.items ?? [])].find(i => i.type.startsWith('image/'))
+      // texto copiado de um app que também põe uma imagem junto (Word, planilha): cola o texto.
+      // Só um link + imagem é "copiar imagem" do navegador: vale a imagem.
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      if (text && !(item && /^https?:\/\/\S+$/.test(text.trim()))) return
       const file = item?.getAsFile()
       if (!file) return
       e.preventDefault()

@@ -122,6 +122,33 @@ function pollCockpits(): void {
     }
 }
 
+/**
+ * Mensagens agendadas (AppState.scheduled, que o renderer grava): a cada 15 s manda as vencidas,
+ * só com conexão e com o terminal aberto. No Claude entra na fila do cockpit (sai depois do turno
+ * em andamento); no shell vai digitada com Enter. Quem tira da lista é o renderer (evento
+ * `sched:sent`); `schedSent` evita mandar de novo enquanto o estado novo não chega.
+ */
+const schedSent = new Set<string>()
+function deliverScheduled(): void {
+  if (!isOnline()) return
+  const now = Date.now()
+  for (const m of state.scheduled ?? []) {
+    if (m.at > now || schedSent.has(m.id)) continue
+    const f = findTerm(m.termId)
+    if (!f || f.t.archived || !terms.has(m.termId)) continue
+    if (f.t.agent === 'claude') {
+      const c = readCockpit(m.termId)
+      // Claude sem sinal do cockpit (fechando, sem login): o pedido ficaria no arquivo sem ninguém ler
+      if (!c || now - c.at > 15_000) continue
+      sendCockpit(m.termId, { submit: [m.text] })
+    } else terms.write(m.termId, m.text + '\r')
+    schedSent.add(m.id)
+    log(`agendada enviada: ${m.id} → ${m.termId}`)
+    activity(m.termId, 'status', `mensagem agendada enviada: ${shortTask(m.text)}`)
+    send('sched:sent', m.id)
+  }
+}
+
 /** Contexto acima disto: melhor um terminal novo do que mandar mais uma tarefa para o mesmo. */
 const REUSE_MAX_CTX = 120_000
 
@@ -339,6 +366,7 @@ app.whenReady().then(() => {
   createWindow()
   pruneImages()
   setInterval(pollCockpits, 3000)
+  setInterval(deliverScheduled, 15_000)
   watchNet(onNet)
   // skills em segundo plano: o app abre na hora
   void syncSkills().then(s => send('skills:state', s))

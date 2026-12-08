@@ -12,7 +12,7 @@ import { NetDot } from './components/Net'
 import { NewTask } from './components/NewTask'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
-import { disposeTerm, focusTerm, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
+import { disposeTerm, focusTerm, setCursorShape, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
 import { accountLabel, accountList, accountNames, applyTheme, basename, newId, quotePath } from './util'
 
 const isMac = window.sc.platform === 'darwin'
@@ -23,6 +23,8 @@ const isMod = (e: KeyboardEvent): boolean => (isMac ? e.metaKey : e.ctrlKey && e
 const live = (p: Project): TermSpec[] => p.terms.filter(t => !t.archived)
 /** Uso conta no máximo uma vez por minuto por terminal (lista de frequentes). */
 const USE_EVERY_MS = 60_000
+/** Ctrl+Shift+U: bloco → barra → sublinhado. */
+const CURSORS = ['block', 'bar', 'underline'] as const
 
 function cols(n: number): number {
   return n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4
@@ -77,6 +79,9 @@ export function App() {
     [update]
   )
 
+  // mensagem agendada saiu (o main manda e avisa): sai da lista
+  useEffect(() => window.sc.onSchedSent(id => update(s => ({ ...s, scheduled: s.scheduled?.filter(m => m.id !== id) }))), [update])
+
   /** Mapeia um terminal (por id) em todas as pastas. */
   const patchTerm = useCallback(
     (id: string, fn: (t: TermSpec) => TermSpec) => update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.map(t => (t.id === id ? fn(t) : t)) })) })),
@@ -124,6 +129,9 @@ export function App() {
     setTermTheme(theme)
   }, [theme])
 
+  const cursor = state?.prefs?.cursor ?? 'block'
+  useEffect(() => setCursorShape(cursor), [cursor])
+
   const project: Project | undefined = state?.projects.find(p => p.id === state.activeProject)
 
   const addProject = async (): Promise<void> => {
@@ -148,7 +156,8 @@ export function App() {
 
   const closeTerm = (id: string): void => {
     disposeTerm(id)
-    update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => t.id !== id) })) }))
+    // as agendadas dele não teriam para onde ir
+    update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => t.id !== id) })), scheduled: s.scheduled?.filter(m => m.termId !== id) }))
     if (maxed === id) setMaxed(null)
     if (activeTerm === id) setActiveTerm(null)
   }
@@ -172,7 +181,11 @@ export function App() {
     setActiveTerm(id)
     setMaxed(null)
   }
-  const clearArchived = (): void => update(s => ({ ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => !t.archived) })) }))
+  const clearArchived = (): void =>
+    update(s => {
+      const gone = new Set(s.projects.flatMap(p => p.terms.filter(t => t.archived).map(t => t.id)))
+      return { ...s, projects: s.projects.map(p => ({ ...p, terms: p.terms.filter(t => !t.archived) })), scheduled: s.scheduled?.filter(m => !gone.has(m.termId)) }
+    })
   const renameProject = (id: string, name: string): void => update(s => ({ ...s, projects: s.projects.map(p => (p.id === id ? { ...p, name } : p)) }))
 
   const removeProject = (id: string): void => {
@@ -182,7 +195,8 @@ export function App() {
     p?.terms.forEach(t => disposeTerm(t.id))
     update(s => {
       const projects = s.projects.filter(x => x.id !== id)
-      return { ...s, projects, activeProject: s.activeProject === id ? projects[0]?.id : s.activeProject }
+      const gone = new Set(p?.terms.map(t => t.id))
+      return { ...s, projects, activeProject: s.activeProject === id ? projects[0]?.id : s.activeProject, scheduled: s.scheduled?.filter(m => !gone.has(m.termId)) }
     })
   }
 
@@ -209,6 +223,11 @@ export function App() {
         e.stopPropagation()
         search.current?.focus()
         search.current?.select()
+      } else if (key === 'u') {
+        // formato do cursor em todos os terminais; sem isto o Ctrl+U (apagar a linha) iria para o terminal
+        e.preventDefault()
+        e.stopPropagation()
+        update(s => ({ ...s, prefs: { ...s.prefs, cursor: CURSORS[(CURSORS.indexOf(s.prefs?.cursor ?? 'block') + 1) % CURSORS.length] } }))
       } else if (key === 't') {
         e.preventDefault()
         if (project) setNewTask(true)
@@ -415,7 +434,16 @@ export function App() {
             )}
           </div>
         </main>
-        {panel && project && act?.agent === 'claude' && <CockpitPanel key={act.id} spec={act} onClose={togglePanel} />}
+        {panel && project && act?.agent === 'claude' && (
+          <CockpitPanel
+            key={act.id}
+            spec={act}
+            onClose={togglePanel}
+            scheduled={(state.scheduled ?? []).filter(m => m.termId === act.id)}
+            onSchedule={(text, at) => update(s => ({ ...s, scheduled: [...(s.scheduled ?? []), { id: newId(), termId: act.id, text, at }] }))}
+            onUnschedule={id => update(s => ({ ...s, scheduled: s.scheduled?.filter(m => m.id !== id) }))}
+          />
+        )}
       </div>
       <footer className="status">
         <span>

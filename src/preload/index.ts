@@ -44,6 +44,8 @@ const api = {
   onTask: (fn: (p: { id: string; title: string }) => void) => listen('term:task', fn),
   onTerm: (fn: (e: TermEvent) => void) => listen('term:event', fn),
   onFocus: (fn: (id: string) => void) => listen('term:focus', fn),
+  /** Mensagem agendada saiu (o renderer tira da lista). */
+  onSchedSent: (fn: (id: string) => void) => listen('sched:sent', fn),
   onSwitched: (fn: (p: { id: string; account: Account }) => void) => listen('term:switched', fn),
   onSkills: (fn: (s: SkillsState) => void) => listen('skills:state', fn)
 }
