@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { Menu, Tray, clipboard, globalShortcut, nativeImage } from 'electron'
-import { log } from './paths'
+import { iconPath, log } from './paths'
 
 /**
  * Ditado em qualquer app, pela bandeja. O atalho global do Electron não tem "soltar", então é um
@@ -22,24 +22,9 @@ let phase: DictatePhase = 'idle'
 let error = ''
 let hooks: { toggle: () => void; setPref: (on: boolean) => void; show: () => void } | null = null
 
-/** Bolinha 16×16 desenhada aqui (o app ainda não tem ícone): cinza desligado, clara ligada, vermelha gravando. */
-function dot(rgb: [number, number, number]): Electron.NativeImage {
-  const n = 16
-  const buf = Buffer.alloc(n * n * 4)
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const d = Math.hypot(x - 7.5, y - 7.5)
-      const a = d <= 5.5 ? 255 : d <= 6.5 ? Math.round(255 * (6.5 - d)) : 0
-      const i = (y * n + x) * 4
-      // BGRA
-      buf[i] = rgb[2]
-      buf[i + 1] = rgb[1]
-      buf[i + 2] = rgb[0]
-      buf[i + 3] = a
-    }
-  return nativeImage.createFromBitmap(buf, { width: n, height: n })
-}
-const ICONS = { off: dot([120, 120, 120]), on: dot([210, 210, 210]), rec: dot([230, 60, 60]), busy: dot([230, 170, 40]) }
+/** Ícone do app na bandeja (16 px e @2x): cinza desligado, colorido ligado, bolinha vermelha gravando, âmbar transcrevendo. */
+const trayIcon = (state: string): Electron.NativeImage => nativeImage.createFromPath(iconPath(`tray-${state}.png`))
+const ICONS = { off: trayIcon('off'), on: trayIcon('on'), rec: trayIcon('rec'), busy: trayIcon('busy') }
 
 function refresh(): void {
   if (!tray) return

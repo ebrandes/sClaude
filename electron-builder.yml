@@ -1,9 +1,35 @@
 appId: dev.ebrandes.sclaude
 productName: sClaude
-directories: { output: dist }
-files: [out/**, package.json]
-extraResources: [{ from: resources/cockpit, to: cockpit }]
+directories: { output: dist, buildResources: build }
+files: [out/**, package.json, "!**/*.pdb"]
+# o que o app lê em tempo de execução fica fora do asar (paths.ts: process.resourcesPath no instalado)
+extraResources:
+  - { from: resources/cockpit, to: cockpit }
+  - { from: resources/icons, to: icons }
+# node-pty: os .node pré-compilados (@lydell/node-pty-<so>-<arch>) precisam estar fora do asar para carregar
 asarUnpack: ["node_modules/@lydell/**"]
+# os binários já vêm prontos; nada para recompilar
+npmRebuild: false
+publish: { provider: github, owner: ebrandes, repo: sClaude, releaseType: draft }
 win:
-  target: [dir]
-  signAndEditExecutable: false
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  artifactName: ${productName}-${version}-setup-${arch}.${ext}
+mac:
+  # sem certificado da Apple: sem assinatura nem notarização (primeira vez: botão direito > Abrir)
+  identity: null
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  target: [{ target: dmg, arch: [arm64, x64] }]
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  target: [{ target: AppImage, arch: [x64] }]
+  category: Development
+  icon: build/icon.png
+  artifactName: ${productName}-${version}-${arch}.${ext}

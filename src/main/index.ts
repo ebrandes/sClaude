@@ -11,7 +11,7 @@ import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase } f
 import { which } from './exec'
 import { pruneImages, saveImage } from './images'
 import { checkNet, isOnline, markOffline, netState, watchNet } from './net'
-import { log } from './paths'
+import { iconPath, log } from './paths'
 import { flushState, loadState, saveState } from './projects'
 import { Terms } from './pty'
 import { skillsState, syncSkills } from './skills'
@@ -237,6 +237,8 @@ function createWindow(): void {
     minHeight: 480,
     backgroundColor: t.bg,
     title: 'sClaude',
+    // no Windows instalado o .exe já tem o ícone; isto vale no dev e no Linux (no mac quem manda é o .app)
+    icon: iconPath('icon.png'),
     autoHideMenuBar: true,
     // barra de título integrada: os botões do sistema ficam por cima do cabeçalho do app
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
@@ -331,6 +333,9 @@ function ipc(): void {
     }
   })
 }
+
+// no Windows as notificações do app instalado só aparecem com o mesmo id do instalador
+if (process.platform === 'win32') app.setAppUserModelId('dev.ebrandes.sclaude')
 
 app.whenReady().then(() => {
   setTimeout(() => void warmVoice(), 4000)

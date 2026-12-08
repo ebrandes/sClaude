@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- ícone do sClaude: quadrado escuro com o prompt "›" e um "s" (cores do tema terminal) -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1b26"/>
+      <stop offset="1" stop-color="#0a0a0b"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <rect x="44" y="44" width="936" height="936" rx="204" fill="none" stroke="#8b7cf6" stroke-opacity="0.35" stroke-width="24"/>
+  <polyline points="214,316 432,512 214,708" fill="none" stroke="#8b7cf6" stroke-width="120" stroke-linecap="round" stroke-linejoin="round"/>
+  <path transform="translate(26 0)" d="M790 500 C758 462 712 450 680 450 C618 450 580 482 580 524 C580 568 620 582 686 596 C756 611 794 630 794 674 C794 716 752 738 690 738 C644 738 604 724 572 694" fill="none" stroke="#2dd4e6" stroke-width="72" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
