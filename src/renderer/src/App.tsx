@@ -12,7 +12,7 @@ import { NetDot } from './components/Net'
 import { Sidebar } from './components/Sidebar'
 import { Dot, TermPane } from './components/TermPane'
 import { disposeTerm, focusTerm, setCursorShape, setTermTheme, setUsedListener, useStatuses, writeInput } from './termhost'
-import { accountLabel, accountList, accountNames, applyTheme, basename, newId, quotePath } from './util'
+import { accountLabel, accountList, accountNames, applyTheme, basename, newId, quotePath, withAccount } from './util'
 
 const isMac = window.sc.platform === 'darwin'
 /** Atalhos do app: ⌘ no Mac, Ctrl+Shift no resto (Ctrl sozinho é do terminal). */
@@ -57,6 +57,13 @@ export function App() {
       if (lang) {
         s = { ...s, prefs: { ...s.prefs, voiceLang: lang } }
         window.sc.saveState(s)
+      }
+      // preferida fora da lista (estado antigo): volta para a lista, senão o login dela não aparece
+      const listed = withAccount(s, s.account)
+      if (listed !== s) {
+        s = listed
+        window.sc.saveState(s)
+        refreshEnv()
       }
       setState(s)
     })
@@ -227,7 +234,11 @@ export function App() {
   }
 
   /** Login num modal com terminal próprio: não depende de pasta aberta (o sClaude não toca em senha). */
-  const login = (what: Account | 'opencode'): void => setLoginFor(what)
+  const login = (what: Account | 'opencode'): void => {
+    // entrar numa conta fora da lista (ex.: tirada antes) a traz de volta, senão o login some
+    if (what !== 'opencode') update(s => withAccount(s, what))
+    setLoginFor(what)
+  }
 
   // ── atalhos ──
   useEffect(() => {

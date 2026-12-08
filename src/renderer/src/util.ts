@@ -32,6 +32,10 @@ export function xtermTheme(t: Theme): Record<string, string> {
 /** Contas listadas (estado antigo sem lista: a e b). */
 export const accountList = (s: AppState): { id: string; label?: string }[] => s.accounts ?? [{ id: 'a' }, { id: 'b' }]
 
+/** Põe a conta na lista se faltar: a preferida e a que acabou de entrar não podem ficar fora da barra lateral. */
+export const withAccount = (s: AppState, id: string): AppState =>
+  accountList(s).some(a => a.id === id) ? s : { ...s, accounts: [...accountList(s), { id }] }
+
 /** Limite de troca de conta (% da semana). */
 export const switchAt = (s: AppState): number => s.prefs?.autoSwitchAt ?? 90
 

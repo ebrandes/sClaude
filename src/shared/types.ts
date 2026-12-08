@@ -117,6 +117,8 @@ export interface AccountInfo {
 
 export interface Environment {
   accounts: AccountInfo[]
+  /** Pastas de conta com login fora da lista (tiradas antes). */
+  unlisted?: { id: Account; email?: string }[]
   hasClaude: boolean
   hasOpencode: boolean
   opencodeLoggedIn: boolean

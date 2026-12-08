@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account, ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
-import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
+import { accountIds, accountsInfo, unlistedAccounts, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
 import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase } from './dictate'
@@ -225,7 +225,7 @@ function onFreeAccount(spec: TermSpec): TermSpec {
 async function environment(): Promise<Environment> {
   const [accounts, claude, opencode] = await Promise.all([accountsInfo(), which('claude'), which('opencode')])
   const ocAuth = [join(homedir(), '.local', 'share', 'opencode', 'auth.json'), join(process.env.APPDATA ?? '', 'opencode', 'auth.json')]
-  return { accounts, hasClaude: !!claude, hasOpencode: !!opencode, opencodeLoggedIn: ocAuth.some(p => p && existsSync(p)), skills: skillsState() }
+  return { accounts, unlisted: unlistedAccounts(), hasClaude: !!claude, hasOpencode: !!opencode, opencodeLoggedIn: ocAuth.some(p => p && existsSync(p)), skills: skillsState() }
 }
 
 function createWindow(): void {

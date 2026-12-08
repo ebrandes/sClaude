@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account, AccountInfo, LimitInfo } from '../shared/types'
@@ -155,6 +155,20 @@ export async function accountsInfo(): Promise<AccountInfo[]> {
  * (no Mac as credenciais ficam no chaveiro, então vale só o e-mail).
  */
 const hasLogin = (a: Account): boolean => !!accountEmail(a) && (process.platform === 'darwin' || existsSync(join(claudeConfigDir(a), '.credentials.json')))
+
+/** Pastas de conta com login que não estão na lista (tiradas antes): o modal de contas oferece trazer de volta. */
+export function unlistedAccounts(): { id: Account; email?: string }[] {
+  let extra: string[] = []
+  try {
+    extra = readdirSync(join(SC_HOME, 'accounts'))
+  } catch {
+    // sem contas novas ainda
+  }
+  const listed = accountIds()
+  return ['a', 'b', ...extra]
+    .filter(id => /^[a-z0-9]+$/.test(id) && !listed.includes(id) && existsSync(claudeConfigDir(id)) && hasLogin(id))
+    .map(id => ({ id, email: accountEmail(id) }))
+}
 
 /**
  * Conta com folga para receber um terminal que está em `from`: com login (gravado na pasta, sem chamar

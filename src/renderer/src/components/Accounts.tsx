@@ -167,6 +167,24 @@ export function AccountsModal(props: {
             </div>
           )
         })}
+        {(env?.unlisted ?? []).map(u => (
+          <div key={u.id} className="acc-row" data-acc={u.id}>
+            <div className="acc-line">
+              <span className="acct-id">{u.id}</span>
+              <span className="acc-mail muted">{u.email ?? 'logada'} · fora da lista</span>
+              <span className="grow" />
+              <button
+                className="link"
+                onClick={() => {
+                  setList(l => [...l, { id: u.id }])
+                  props.onRefresh()
+                }}
+              >
+                voltar para a lista
+              </button>
+            </div>
+          </div>
+        ))}
         <label className="acc-at">
           trocar de conta ao passar de
           <input
