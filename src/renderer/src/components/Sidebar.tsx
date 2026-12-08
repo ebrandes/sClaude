@@ -62,6 +62,8 @@ export function Sidebar(props: {
   onPreferred: (a: Account) => void
   onLogin: (what: Account | 'opencode') => void
   onAccounts: () => void
+  /** Clique direito numa conta: entrar com outro usuário, desconectar, remover. */
+  onAccountMenu: (id: Account, x: number, y: number) => void
   onSyncSkills: () => void
 }) {
   const statuses = useStatuses()
@@ -374,7 +376,12 @@ export function Sidebar(props: {
           const label = accountList(state).find(x => x.id === a.id)?.label
           const dup = sameLogin(env, a.id)
           return (
-            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)} title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nconta preferida para terminais novos; acima do limite de troca, o terminal novo vai para uma com folga`}>
+            <div key={a.id} className={`acct ${state.account === a.id ? 'on' : ''}`} onClick={() => props.onPreferred(a.id)}
+              onContextMenu={e => {
+                e.preventDefault()
+                props.onAccountMenu(a.id, e.clientX, e.clientY)
+              }}
+              title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nclique: conta preferida para terminais novos; acima do limite de troca, o terminal novo vai para uma com folga\nclique direito: entrar com outro usuário, desconectar, remover`}>
               <span className="acct-id">{a.id}</span>
               <span className="acct-main">
                 <span className="acct-mail">

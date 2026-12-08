@@ -22,6 +22,8 @@ export interface TermSpec {
   why?: string[]
   /** Modelo escolhido à mão: o router do cockpit não troca por mensagem. */
   pinned?: boolean
+  /** Só o login da conta (`claude auth login`), no modal de login, fora de qualquer pasta. */
+  login?: boolean
   /** Fixado pelo usuário (estrela; filtro "só fixados"). */
   fav?: boolean
   archived?: boolean

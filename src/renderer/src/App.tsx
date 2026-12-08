@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, AppState, Environment, Project, TermSpec } from '../../shared/types'
 import { themeByName } from '../../shared/themes'
-import { AccountPick, AccountsModal } from './components/Accounts'
+import { AccountMenu, AccountPick, AccountsModal, LoginModal } from './components/Accounts'
 import { ActivityButton } from './components/Activity'
 import { Annotator } from './components/Annotator'
 import { CockpitButton, CockpitPanel } from './components/Cockpit'
@@ -35,6 +35,10 @@ export function App() {
   const [activeTerm, setActiveTerm] = useState<string | null>(null)
   const [maxed, setMaxed] = useState<string | null>(null)
   const [accounts, setAccounts] = useState(false)
+  /** Login aberto (modal com terminal próprio, fora das pastas). */
+  const [loginFor, setLoginFor] = useState<Account | 'opencode' | null>(null)
+  /** Clique direito numa conta da barra lateral. */
+  const [accMenu, setAccMenu] = useState<{ id: Account; x: number; y: number } | null>(null)
   const [annot, setAnnot] = useState<{ termId: string; src: string } | null>(null)
   const restored = useRef(new Set<string>())
   const search = useRef<HTMLInputElement>(null)
@@ -222,16 +226,8 @@ export function App() {
     })
   }
 
-  /** Terminal separado para o login (o próprio Claude pede; o sClaude não toca em senha). Sem pasta aberta: false. */
-  const login = (what: Account | 'opencode'): boolean => {
-    if (!state?.activeProject) {
-      if (what === 'opencode') alert('Abra uma pasta primeiro.')
-      return false
-    }
-    if (what === 'opencode') openTerm({ id: newId(), title: 'login opencode', agent: 'shell', prompt: 'opencode auth login' })
-    else openTerm({ id: newId(), title: `login conta ${what}`, agent: 'claude', account: what, sessionId: crypto.randomUUID(), why: [`conta ${what}: o Claude pede o login na primeira vez; para outro usuário rode /login`] })
-    return true
-  }
+  /** Login num modal com terminal próprio: não depende de pasta aberta (o sClaude não toca em senha). */
+  const login = (what: Account | 'opencode'): void => setLoginFor(what)
 
   // ── atalhos ──
   useEffect(() => {
@@ -376,6 +372,7 @@ export function App() {
           onPreferred={a => update(s => ({ ...s, account: a }))}
           onLogin={login}
           onAccounts={() => setAccounts(true)}
+          onAccountMenu={(id, x, y) => setAccMenu({ id, x, y })}
           onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
         />
         <main className="main">
@@ -478,6 +475,10 @@ export function App() {
       </footer>
       <DictateAnywhere lang={state.prefs?.voiceLang ?? 'pt'} />
       {accounts && <AccountsModal state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccounts(false)} />}
+      {accMenu && (
+        <AccountMenu {...accMenu} state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccMenu(null)} />
+      )}
+      {loginFor && <LoginModal what={loginFor} env={env} onDone={refreshEnv} onClose={() => setLoginFor(null)} />}
       {annot && <Annotator src={annot.src} onSend={(png, note) => void sendImage(png, note)} onCancel={() => setAnnot(null)} />}
     </div>
   )

@@ -1,6 +1,8 @@
-import { useState } from 'react'
-import type { Account, AccountInfo, AppState, Environment } from '../../../shared/types'
+import { useEffect, useRef, useState } from 'react'
+import type { Account, AccountInfo, AppState, Environment, TermSpec } from '../../../shared/types'
+import { disposeTerm } from '../termhost'
 import { accountList, switchAt, weekPct } from '../util'
+import { TermPane } from './TermPane'
 
 const barColor = (pct: number, at: number): string => (pct >= at ? 'var(--bad)' : pct >= at - 10 ? 'var(--warn)' : 'var(--accent2)')
 
@@ -25,8 +27,8 @@ export function AccountsModal(props: {
   state: AppState
   env: Environment | null
   update: (fn: (s: AppState) => AppState) => void
-  /** Abre um terminal do Claude na pasta da conta para o /login; false se não há pasta aberta. */
-  onLogin: (id: Account) => boolean
+  /** Abre o modal de login da conta (terminal próprio, não precisa de pasta aberta). */
+  onLogin: (id: Account) => void
   onRefresh: () => void
   onClose: () => void
 }) {
@@ -52,10 +54,6 @@ export function AccountsModal(props: {
     })
 
   const add = async (): Promise<void> => {
-    if (!state.activeProject) {
-      setMsg('Abra uma pasta primeiro: o login roda num terminal do projeto.')
-      return
-    }
     setBusy(true)
     try {
       const { id } = await window.sc.addAccount()
@@ -71,8 +69,17 @@ export function AccountsModal(props: {
   }
 
   const login = (id: Account): void => {
-    if (props.onLogin(id)) props.onClose()
-    else setMsg('Abra uma pasta primeiro: o login roda num terminal do projeto.')
+    props.onLogin(id)
+    props.onClose()
+  }
+  const [outing, setOuting] = useState<Account | null>(null)
+  const logout = async (id: Account): Promise<void> => {
+    setOuting(id)
+    setMsg('')
+    const r = await window.sc.logout(id)
+    setOuting(null)
+    if (!r.ok) setMsg(`Não consegui desconectar a conta ${id}: ${r.error ?? 'erro'}`)
+    props.onRefresh()
   }
 
   return (
@@ -121,6 +128,11 @@ export function AccountsModal(props: {
                     entrar
                   </button>
                 )}
+                {a?.loggedIn && (
+                  <button className="link" disabled={outing === id} onClick={() => void logout(id)}>
+                    {outing === id ? 'desconectando…' : 'desconectar'}
+                  </button>
+                )}
                 <button className="mini x" title="Tirar da lista" disabled={list.length <= 1} onClick={() => setRemoving(id)}>
                   remover
                 </button>
@@ -131,8 +143,7 @@ export function AccountsModal(props: {
                   mesmo login da conta {dup} ({a?.email}): as duas dividem o mesmo limite, trocar entre elas não adianta.{' '}
                   <button className="link" onClick={() => login(id)}>
                     entrar com outro usuário
-                  </button>{' '}
-                  <span className="muted">(no terminal: /login e escolha a outra conta)</span>
+                  </button>
                 </div>
               )}
               {removing === id && (
@@ -171,7 +182,7 @@ export function AccountsModal(props: {
         </label>
         {msg && <div className="acc-warn">{msg}</div>}
         <div className="modal-foot">
-          <span className="muted">Adicionar cria uma pasta nova e abre um terminal: rode /login lá (o sClaude não toca em senha).</span>
+          <span className="muted">Adicionar cria uma pasta nova e abre o login do Claude no navegador (o sClaude não toca em senha).</span>
           <span className="grow" />
           <button onClick={props.onClose}>fechar</button>
           <button className="primary" disabled={busy} onClick={() => void add()}>
@@ -179,6 +190,167 @@ export function AccountsModal(props: {
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Login num terminal próprio, fora de qualquer pasta: `claude auth login` na pasta da conta (ou o
+ * login do OpenCode). O Claude abre o navegador; ao sair com sucesso o modal fecha e as contas recarregam.
+ */
+export function LoginModal(props: { what: Account | 'opencode'; env: Environment | null; onDone: () => void; onClose: () => void }) {
+  const { what } = props
+  // um terminal por abertura do modal
+  const [spec] = useState<TermSpec>(() =>
+    what === 'opencode'
+      ? { id: `login-${crypto.randomUUID()}`, title: 'login opencode', agent: 'shell', prompt: 'opencode auth login' }
+      : { id: `login-${crypto.randomUUID()}`, title: `login conta ${what}`, agent: 'claude', account: what, login: true }
+  )
+  const [exit, setExit] = useState<number | null>(null)
+  const close = (): void => {
+    disposeTerm(spec.id)
+    props.onDone()
+    props.onClose()
+  }
+  useEffect(
+    () =>
+      window.sc.onTerm(e => {
+        if (e.id !== spec.id || e.exitCode === undefined) return
+        setExit(e.exitCode)
+        // deu certo: fecha sozinho (o login do OpenCode fica num shell, que só sai com "exit")
+        if (e.exitCode === 0) setTimeout(close, 1200)
+      }),
+    [spec.id]
+  )
+  useEffect(() => () => disposeTerm(spec.id), [spec.id])
+  const mail = what === 'opencode' ? undefined : props.env?.accounts.find(a => a.id === what)?.email
+
+  return (
+    <div className="overlay">
+      <div className="modal login">
+        <div className="modal-head">
+          <b>{what === 'opencode' ? 'Entrar no OpenCode' : `Entrar na conta ${what}`}</b>
+          {mail && <span className="muted">hoje: {mail}</span>}
+          <span className="grow" />
+          <button onClick={close}>fechar</button>
+        </div>
+        {what !== 'opencode' && (
+          <div className="muted login-tip">
+            O navegador entra com o usuário do claude.ai que estiver aberto nele. Para outra conta, saia do claude.ai no navegador antes, ou copie o link
+            abaixo para uma janela anônima.
+          </div>
+        )}
+        <div className="login-term">
+          <TermPane
+            spec={spec}
+            cwd=""
+            restore={false}
+            status={undefined}
+            active
+            visible
+            bare
+            maximized={false}
+            onFocus={() => undefined}
+            onClose={close}
+            onToggleMax={() => undefined}
+            onImage={() => undefined}
+          />
+        </div>
+        {exit !== null && <div className={exit === 0 ? 'muted' : 'acc-warn'}>{exit === 0 ? 'Login feito.' : `O login saiu com código ${exit}. Enter no terminal tenta de novo.`}</div>}
+      </div>
+    </div>
+  )
+}
+
+/** Menu do clique direito numa conta (barra lateral). */
+export function AccountMenu(props: {
+  id: Account
+  x: number
+  y: number
+  state: AppState
+  env: Environment | null
+  update: (fn: (s: AppState) => AppState) => void
+  onLogin: (id: Account) => void
+  onRefresh: () => void
+  onClose: () => void
+}) {
+  const { id, state } = props
+  const a = props.env?.accounts.find(x => x.id === id)
+  const list = accountList(state)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const down = (e: PointerEvent): void => {
+      if (!box.current?.contains(e.target as Node)) props.onClose()
+    }
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') props.onClose()
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [])
+
+  const logout = async (): Promise<void> => {
+    setBusy(true)
+    setErr('')
+    const r = await window.sc.logout(id)
+    setBusy(false)
+    props.onRefresh()
+    if (r.ok) props.onClose()
+    else setErr(`Não consegui desconectar: ${r.error ?? 'erro'}`)
+  }
+  const login = (): void => {
+    props.onLogin(id)
+    props.onClose()
+  }
+  const remove = (): void => {
+    props.update(s => {
+      const accounts = accountList(s).filter(x => x.id !== id)
+      return { ...s, accounts, account: accounts.some(x => x.id === s.account) ? s.account : (accounts[0]?.id ?? 'a') }
+    })
+    props.onRefresh()
+    props.onClose()
+  }
+
+  // não deixa o menu sair da janela
+  const left = Math.min(props.x, window.innerWidth - 230)
+  const top = Math.min(props.y, window.innerHeight - 190)
+  return (
+    <div ref={box} className="ctx-menu" style={{ left, top }} onContextMenu={e => e.preventDefault()}>
+      <div className="ctx-head muted">
+        conta {id}
+        {a?.email ? ` · ${a.email}` : a && !a.loggedIn ? ' · sem login' : ''}
+      </div>
+      {a?.loggedIn ? (
+        <>
+          <button onClick={login}>entrar com outro usuário</button>
+          <button disabled={busy} onClick={() => void logout()}>
+            {busy ? 'desconectando…' : 'desconectar'}
+          </button>
+        </>
+      ) : (
+        <button onClick={login}>entrar</button>
+      )}
+      {state.account !== id && (
+        <button
+          onClick={() => {
+            props.update(s => ({ ...s, account: id }))
+            props.onClose()
+          }}
+        >
+          usar como preferida
+        </button>
+      )}
+      <button disabled={list.length <= 1} title={list.length <= 1 ? 'Precisa ficar ao menos uma conta' : `A pasta ${a?.dir ?? ''} fica no disco`} onClick={remove}>
+        remover da lista
+      </button>
+      {err && <div className="acc-warn">{err}</div>}
     </div>
   )
 }

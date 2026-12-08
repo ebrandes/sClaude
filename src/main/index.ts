@@ -2,9 +2,9 @@ import { BrowserWindow, Notification, app, dialog, globalShortcut, ipcMain, powe
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
+import type { Account, ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
-import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
+import { accountIds, accountsInfo, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
 import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase } from './dictate'
@@ -210,7 +210,7 @@ const terms = new Terms(
  * sem o link, abre uma conversa nova e avisa.
  */
 function onFreeAccount(spec: TermSpec): TermSpec {
-  if (spec.agent !== 'claude') return spec
+  if (spec.agent !== 'claude' || spec.login) return spec
   const from = findTerm(spec.id)?.t.account ?? spec.account ?? 'a'
   const at = switchAtPref()
   if (!overLimit(limitOf(from), at)) return from === spec.account ? spec : { ...spec, account: from }
@@ -276,6 +276,7 @@ function ipc(): void {
   ipcMain.handle('term:reopen', (_e, spec: TermSpec, cwd: string, cols: number, rows: number) => terms.open(onFreeAccount(spec), existsSync(cwd) ? cwd : homedir(), cols, rows))
   // conta nova: só cria a pasta de login (o renderer põe na lista e abre o terminal do /login)
   ipcMain.handle('account:add', () => createAccount(accountIds()))
+  ipcMain.handle('account:logout', (_e, a: Account) => (/^[a-z0-9]+$/.test(String(a)) ? logoutAccount(a) : { ok: false, error: 'conta inválida' }))
   ipcMain.on('term:write', (_e, id: string, data: string) => {
     terms.write(id, data)
     belled.delete(id)

@@ -84,6 +84,15 @@ export async function isLoggedIn(a: Account): Promise<boolean> {
   }
 }
 
+/** Desconecta a conta (`claude auth logout` na pasta dela): as outras contas e as conversas ficam. */
+export async function logoutAccount(a: Account): Promise<{ ok: boolean; error?: string }> {
+  const claude = await which('claude')
+  if (!claude) return { ok: false, error: 'claude não encontrado no PATH' }
+  const r = await run(claude, ['auth', 'logout'], { env: accountEnv(a), timeoutMs: 20_000 })
+  if (r.code === 0) return { ok: true }
+  return { ok: false, error: (r.stderr || r.stdout).trim() || `saiu com código ${r.code}` }
+}
+
 /** E-mail da conta, do arquivo de configuração que o Claude grava no login. */
 export function accountEmail(a: Account): string | undefined {
   const file = a === 'a' ? join(homedir(), '.claude.json') : join(claudeConfigDir(a), '.claude.json')

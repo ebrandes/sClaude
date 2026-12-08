@@ -52,6 +52,8 @@ export async function launchFor(spec: TermSpec, resume?: string): Promise<Launch
     if (!path) return { ...shell(), missing: 'claude' }
     const account = spec.account ?? 'a'
     linkProjects(account)
+    // login: o próprio Claude abre o navegador e grava as credenciais na pasta da conta
+    if (spec.login) return { ...(await viaWindowsShim(path, ['auth', 'login'])), env: accountEnv(account) }
     const args = ['--plugin-dir', cockpitDir(), '--dangerously-skip-permissions']
     if (spec.model) args.push('--model', spec.model)
     if (resume) args.push('--resume', resume)
