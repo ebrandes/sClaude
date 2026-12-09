@@ -77,6 +77,8 @@ async function askAdvisor(complete: Complete, question: string, context: string)
 
 // ─── Router: classifica o prompt e escolhe modelo + esforço ─────────────────
 const HEAVY = /\b(arquitetur|refator|refactor|debug|bug|investig|migra|implement|projet|planej|design|analis|anális|otimiz|segurança|security|por que|why|teste|test)\w*/i
+// tarefa mecânica (git, formatar, renomear): não precisa de esforço, só de um modelo que não erre o comando
+const MECH = /\b(commit|push|pull|stash|rebase|merge|renomei|rename|formata|format|prettier|lint|abre a pasta|gera o \.?exe)\w*/i
 const LIGHT = /^(ok|sim|não|nao|valeu|obrigad|liguei|pronto|feito|continua|segue|blz|beleza|show)\b/i
 
 function classify(text: string): Route {
@@ -84,6 +86,8 @@ function classify(text: string): Route {
   const hasCode = /```|\bfunction\b|=>|\{|\}|\.(ts|tsx|js|py|go|rs|java|cs)\b/.test(t)
   if (t.length > 900 || (HEAVY.test(t) && (hasCode || t.length > 200)))
     return { tier: 'pesado', model: 'opus', effort: 'high', why: hasCode ? 'código + tarefa complexa' : 'pedido longo/complexo' }
+  if (MECH.test(t) && !HEAVY.test(t) && !hasCode && t.length < 300)
+    return { tier: 'leve', model: 'sonnet', effort: 'low', why: 'tarefa mecânica (git/formato)' }
   if (t.length < 80 && !hasCode && (LIGHT.test(t) || !HEAVY.test(t)))
     return { tier: 'leve', model: 'haiku', effort: 'low', why: 'mensagem curta' }
   return { tier: 'médio', model: 'sonnet', effort: 'medium', why: HEAVY.test(t) ? 'tarefa técnica' : 'padrão' }
