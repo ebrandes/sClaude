@@ -1,8 +1,8 @@
 import type { TermSpec } from '../shared/types'
 import { accountEnv, linkProjects } from './accounts'
 import { which } from './exec'
-import { cockpitDir } from './paths'
-import { existsSync, readFileSync } from 'node:fs'
+import { SC_HOME, cockpitDir } from './paths'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 export interface Launch {
@@ -11,6 +11,31 @@ export interface Launch {
   env: NodeJS.ProcessEnv
   /** Shell com um comando para digitar ao abrir (ex.: login do OpenCode). */
   shellCommand?: string
+}
+
+/**
+ * Regra do sClaude para todo Claude aberto aqui: usar as skills (mattpocock/skills, mantidas em dia
+ * por skills.ts) em vez de só tê-las instaladas. Vai por arquivo (sem problema de aspas/quebra de
+ * linha no Windows) e é regravada a cada abertura, então mudar o texto vale para o próximo terminal.
+ */
+const SKILLS_RULE = `# sClaude: skills are mandatory
+The skills installed in this environment (the mattpocock/skills set: tdd, diagnosing-bugs, code-review, codebase-design, domain-modeling, grilling, prototype, research, pr, and the rest) are the default way of working, not an option.
+- Before you plan, build, fix, review or design anything, check the skill list and invoke every skill whose description matches the task, by calling the Skill tool first.
+- New feature or bug fix: use tdd. Something broken, failing or slow: use diagnosing-bugs first. Finished a change: use code-review. Writing a PR body: use pr. Vague or risky plan: use grilling.
+- Do not skip a matching skill because the task looks small. Do not claim a skill was used if you did not call it.
+- If no skill matches, say so in one short line and continue.
+- The skills are refreshed by the sClaude app (git pull, at most once an hour). Never edit them in place.
+`
+
+function rulesFile(): string | undefined {
+  try {
+    mkdirSync(SC_HOME, { recursive: true })
+    const f = join(SC_HOME, 'rules.md')
+    writeFileSync(f, SKILLS_RULE)
+    return f
+  } catch {
+    return undefined
+  }
 }
 
 /** OpenCode sem perguntas de permissão (equivalente ao bypass do Claude). */
@@ -65,6 +90,8 @@ export async function launchFor(spec: TermSpec, resume?: string, cwd = ''): Prom
     // login: o próprio Claude abre o navegador e grava as credenciais na pasta da conta
     if (spec.login) return { ...(await viaWindowsShim(path, ['auth', 'login'])), env: accountEnv(account) }
     const args = ['--plugin-dir', cockpitDir(), '--dangerously-skip-permissions']
+    const rules = rulesFile()
+    if (rules) args.push('--append-system-prompt-file', rules)
     if (spec.model) args.push('--model', spec.model)
     if (spec.remote) args.push('--remote-control', remoteName(cwd, spec.title))
     if (resume) args.push('--resume', resume)

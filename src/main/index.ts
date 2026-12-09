@@ -488,7 +488,14 @@ app.whenReady().then(() => {
   setInterval(deliverScheduled, 15_000)
   watchNet(onNet)
   // skills em segundo plano: o app abre na hora
-  void syncSkills().then(s => send('skills:state', s))
+  const refreshSkills = (): void =>
+    void syncSkills().then(s => {
+      if (s.error) log(`skills: ${s.error}`)
+      send('skills:state', s)
+    })
+  refreshSkills()
+  // app aberto por dias: confere de hora em hora (o syncSkills já limita a 1 git pull por hora)
+  setInterval(refreshSkills, 10 * 60 * 1000)
   // Dock no Mac: volta a janela escondida (Remote Control) ou cria uma nova
   app.on('activate', () => showWindow())
 })
