@@ -292,3 +292,8 @@ button.link.bad { color: var(--bad); }
 .ctx-menu button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent2) 14%, transparent); }
 .ctx-menu button:disabled { opacity: .45; }
 .ctx-menu .acc-warn { margin: 4px; }
+
+.pane { position: relative; }
+.find-bar { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 8px #0008; }
+.find-bar input { width: 200px; background: transparent; color: inherit; border: 0; outline: 0; padding: 2px 6px; font: inherit; }
+.find-bar button { padding: 0 6px; }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TermSpec, TermStatus } from '../../../shared/types'
-import { attach, focusTerm, refit, restartTerm, useProgress, writeInput } from '../termhost'
+import { attach, clearFind, findInTerm, focusTerm, refit, restartTerm, useProgress, writeInput } from '../termhost'
 import { accountLabel, quotePath } from '../util'
 
 const LABEL: Record<TermStatus, string> = { idle: 'pronto', working: 'trabalhando', waiting: 'esperando você', done: 'terminou', exited: 'encerrado' }
@@ -32,6 +32,8 @@ export function TermPane(props: {
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState(false)
+  const [find, setFind] = useState<string | null>(null)
+  const findRef = useRef<HTMLInputElement>(null)
   const { spec } = props
   const prog = useProgress(spec.id)
 
@@ -47,6 +49,23 @@ export function TermPane(props: {
   useEffect(() => {
     if (props.active && props.visible) focusTerm(spec.id)
   }, [props.active, props.visible])
+
+  // Ctrl+Shift+F no terminal: abre a barra de busca deste painel
+  useEffect(() => {
+    const on = (e: Event): void => {
+      if ((e as CustomEvent<string>).detail !== spec.id) return
+      setFind(f => f ?? '')
+      setTimeout(() => findRef.current?.select(), 0)
+    }
+    window.addEventListener('sc-find', on)
+    return () => window.removeEventListener('sc-find', on)
+  }, [spec.id])
+
+  const closeFind = (): void => {
+    setFind(null)
+    clearFind(spec.id)
+    focusTerm(spec.id)
+  }
 
   // Colar imagem: abre o anotador em vez de mandar o binário para o terminal
   useEffect(() => {
@@ -120,6 +139,33 @@ export function TermPane(props: {
           ×
         </button>
       </div>
+      )}
+      {find !== null && (
+        <div className="find-bar" onMouseDown={e => e.stopPropagation()}>
+          <input
+            ref={findRef}
+            autoFocus
+            value={find}
+            placeholder="buscar no terminal"
+            onChange={e => {
+              setFind(e.target.value)
+              findInTerm(spec.id, e.target.value)
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Escape') closeFind()
+              else if (e.key === 'Enter') findInTerm(spec.id, find, e.shiftKey ? -1 : 1)
+            }}
+          />
+          <button title="Anterior (Shift+Enter)" onClick={() => findInTerm(spec.id, find, -1)}>
+            ↑
+          </button>
+          <button title="Próxima (Enter)" onClick={() => findInTerm(spec.id, find, 1)}>
+            ↓
+          </button>
+          <button title="Fechar (Esc)" onClick={closeFind}>
+            ×
+          </button>
+        </div>
       )}
       <div className="pane-body" ref={box} />
       {prog && (

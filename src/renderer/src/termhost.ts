@@ -1,5 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { useSyncExternalStore } from 'react'
 import type { Theme } from '../../shared/themes'
@@ -13,6 +15,7 @@ import { xtermTheme } from './util'
 interface Host {
   term: Terminal
   fit: FitAddon
+  search: SearchAddon
   el: HTMLDivElement
   caret: HTMLDivElement
   opened: boolean
@@ -210,6 +213,14 @@ function create(spec: TermSpec): Host {
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
+  // URLs soltas no texto (as do Claude em OSC 8 já passam pelo linkHandler): Ctrl/Cmd+clique abre
+  term.loadAddon(
+    new WebLinksAddon((ev, url) => {
+      if (ev.ctrlKey || ev.metaKey) void window.sc.openUrl(url)
+    })
+  )
+  const search = new SearchAddon()
+  term.loadAddon(search)
   // Emojis (✅ ⚠ ❌) ocupam 2 colunas no Claude Code; sem Unicode 11 o xterm conta 1
   // e o redesenho desalinha, deixando letras soltas na tela.
   term.loadAddon(new Unicode11Addon())
@@ -230,6 +241,11 @@ function create(spec: TermSpec): Host {
       return false
     }
     if (ev.type !== 'keydown') return true
+    // Ctrl/Cmd+Shift+F: busca no histórico do terminal (Ctrl+F puro é do Claude Code)
+    if (ev.shiftKey && !ev.altKey && (isMac ? ev.metaKey : ev.ctrlKey) && ev.key.toLowerCase() === 'f') {
+      window.dispatchEvent(new CustomEvent('sc-find', { detail: spec.id }))
+      return false
+    }
     // shell: Shift+setas/Home/End seleciona a partir do cursor (o Claude usa essas teclas no editor dele)
     if (spec.agent === 'shell' && shiftSelect(host, ev)) return false
     // soltar e apertar o Shift de novo continua a mesma seleção
@@ -268,7 +284,7 @@ function create(spec: TermSpec): Host {
   term.onSelectionChange(() => {
     if (!term.hasSelection()) host.sel = undefined
   })
-  const host: Host = { term, fit, el, caret, opened: false }
+  const host: Host = { term, fit, search, el, caret, opened: false }
   let raf = 0
   const sched = (): void => {
     cancelAnimationFrame(raf)
@@ -366,6 +382,23 @@ export function refit(id: string): void {
   } catch {
     /* ainda sem layout */
   }
+}
+
+const FIND_OPTS = { caseSensitive: false, decorations: { matchBackground: '#665c00', activeMatchBackground: '#b58900', matchOverviewRuler: '#b58900', activeMatchColorOverviewRuler: '#ffffff', activeMatchBorder: '#ffffff' } }
+
+/** Busca no histórico (`dir` 1 = próxima, -1 = anterior); texto vazio limpa os destaques. */
+export function findInTerm(id: string, q: string, dir: 1 | -1 = 1): boolean {
+  const s = hosts.get(id)?.search
+  if (!s) return false
+  if (!q) {
+    s.clearDecorations()
+    return false
+  }
+  return dir === 1 ? s.findNext(q, FIND_OPTS) : s.findPrevious(q, FIND_OPTS)
+}
+
+export function clearFind(id: string): void {
+  hosts.get(id)?.search.clearDecorations()
 }
 
 export function focusTerm(id: string): void {
