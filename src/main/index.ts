@@ -2,10 +2,11 @@ import { BrowserWindow, Notification, app, dialog, globalShortcut, ipcMain, powe
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Account, ActivityItem, AppState, CockpitCtl, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
+import type { Account, ActivityItem, AppState, CockpitCtl, CockpitState, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
 import { themeByName } from '../shared/themes'
 import { accountEmail, accountIds, accountsInfo, unlistedAccounts, createAccount, freeAccount, limitOf, logoutAccount, overLimit, pickAccount, setAccountIds, setSwitchAt, sharesProjects, switchAtPref, weekPct } from './accounts'
 import { addActivity, listActivity, readActivity } from './activity'
+import { costRows, flushCosts, forgetCost, trackCost } from './costs'
 import { clearStatus, readCockpit, readStatus, sendCockpit } from './cockpit'
 import { type DictatePhase, initTray, pasteText, setDictate, setDictatePhase, setTrayRemote } from './dictate'
 import { which } from './exec'
@@ -114,6 +115,30 @@ function shortTask(text: string): string {
 const seen = new Map<string, { taskAt: number; doneAt: number }>()
 /** Último progresso visto por terminal (0 = nenhum ainda): a primeira leitura não vira cartão. */
 const progressAt = new Map<string, number>()
+/**
+ * Avisos de gasto, uma vez por terminal: teto por conversa (prefs.budgetUsd) aos 80% e ao passar;
+ * e conversa grande com cache frio e mensagem na fila (a próxima regrava tudo: compactar antes sai mais barato).
+ */
+const spendWarned = new Map<string, number>()
+function watchSpend(id: string, c: CockpitState): void {
+  const budget = state.prefs?.budgetUsd ?? 0
+  const usd = c.meter?.usd ?? 0
+  if (budget > 0) {
+    const level = usd >= budget ? 2 : usd >= budget * 0.8 ? 1 : 0
+    const key = `b${id}`
+    if (level > (spendWarned.get(key) ?? 0)) {
+      spendWarned.set(key, level)
+      activity(id, 'error', level === 2 ? `passou do teto: US$ ${usd.toFixed(2)} de US$ ${budget.toFixed(2)} nesta conversa` : `80% do teto: US$ ${usd.toFixed(2)} de US$ ${budget.toFixed(2)} nesta conversa`)
+    }
+  }
+  const ctx = c.meter?.ctxTokens ?? 0
+  const key = `c${id}`
+  if (c.cache?.warm === false && ctx >= 150_000 && (c.queued?.length ?? 0) > 0 && Date.now() - (spendWarned.get(key) ?? 0) > 30 * 60_000) {
+    spendWarned.set(key, Date.now())
+    activity(id, 'status', `contexto de ${Math.round(ctx / 1000)}k com cache frio e mensagem na fila: a próxima regrava ${Math.round((c.cache.recacheTokens ?? ctx) / 1000)}k tokens. /compact antes sai mais barato`)
+  }
+}
+
 function pollCockpits(): void {
   const online = isOnline()
   for (const p of state.projects)
@@ -129,6 +154,8 @@ function pollCockpits(): void {
       } else if (!s && prevAt === undefined) progressAt.set(t.id, 0)
       const c = readCockpit(t.id)
       if (!c) continue
+      trackCost(t.id, c.meter?.usd, p.name, t.account ?? 'a')
+      watchSpend(t.id, c)
       // sem conexão a fila do plugin espera; repete o pedido até o snapshot confirmar (vale para Claude reaberto)
       if (!!c.hold === online && Date.now() - c.at < 15_000) sendCockpit(t.id, { hold: !online })
       const cur = { taskAt: c.taskAt ?? 0, doneAt: c.doneAt ?? 0 }
@@ -381,6 +408,7 @@ function ipc(): void {
   })
   ipcMain.handle('env:get', () => environment())
   ipcMain.handle('skills:sync', () => syncSkills(true))
+  ipcMain.handle('costs:get', () => costRows())
   ipcMain.handle('term:open', (_e, spec: TermSpec, cwd: string, cols: number, rows: number, restore: boolean) => {
     if (terms.has(spec.id)) return
     clearStatus(spec.id)
@@ -417,6 +445,7 @@ function ipc(): void {
   ipcMain.on('activity:read', (_e, ids?: string[]) => readActivity(ids))
   ipcMain.on('term:resize', (_e, id: string, cols: number, rows: number) => terms.resize(id, cols, rows))
   ipcMain.on('term:kill', (_e, id: string) => {
+    forgetCost(id)
     terms.kill(id)
     clearStatus(id)
     keepAwake({ id, status: 'exited' })
@@ -485,6 +514,7 @@ app.whenReady().then(() => {
     pollCockpits()
     remoteTick()
   }, 3000)
+  setInterval(flushCosts, 30_000)
   setInterval(deliverScheduled, 15_000)
   watchNet(onNet)
   // skills em segundo plano: o app abre na hora
@@ -504,6 +534,7 @@ app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('before-quit', () => {
   quitting = true
   flushState()
+  flushCosts()
   terms.dispose()
 })
 app.on('window-all-closed', () => {

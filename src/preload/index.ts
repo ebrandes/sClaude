@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { Account, ActivityItem, AppState, CockpitCtl, CockpitState, Environment, NetState, Prefs, TermEvent, TermProgress, TermSpec, TranscribeOpts, VoiceInfo } from '../shared/types'
+import type { Account, ActivityItem, CostRow, AppState, CockpitCtl, CockpitState, Environment, NetState, Prefs, TermEvent, TermProgress, TermSpec, TranscribeOpts, VoiceInfo } from '../shared/types'
 import type { SkillsState } from '../main/skills'
 
 const listen = <T>(ch: string, fn: (p: T) => void): (() => void) => {
@@ -40,6 +40,7 @@ const api = {
   dictatePaste: (text: string): Promise<boolean> => ipcRenderer.invoke('dictate:paste', text),
   /** A bandeja mudou uma preferência (o renderer grava no estado). */
   onPrefs: (fn: (p: Partial<Prefs>) => void) => listen('prefs:patch', fn),
+  costs: (): Promise<CostRow[]> => ipcRenderer.invoke('costs:get'),
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
   /** Abre no navegador padrão (o main só aceita http/https). */
   openUrl: (url: string): Promise<boolean> => ipcRenderer.invoke('url:open', url),

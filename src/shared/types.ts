@@ -49,6 +49,14 @@ export interface Project {
   url?: string
 }
 
+/** Quanto o cockpit mediu num dia, para um projeto e uma conta (US$). */
+export interface CostRow {
+  day: string
+  project: string
+  account: string
+  usd: number
+}
+
 export interface Prefs {
   favOnly?: boolean
   /** Troca de conta sozinha ao passar desta % do limite semanal (padrão 90). */
@@ -66,6 +74,8 @@ export interface Prefs {
   cockpitPanel?: boolean
   /** Fechar a janela com Remote Control ligado esconde na bandeja sem perguntar. */
   closeToTray?: boolean
+  /** Teto de gasto por conversa (US$): avisa aos 80% e ao passar; 0/vazio = sem teto. */
+  budgetUsd?: number
 }
 
 /** Mensagem agendada para um terminal (guardada no main). */

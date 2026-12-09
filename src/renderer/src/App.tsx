@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Account, AppState, Environment, Project, TermSpec } from '../../shared/types'
 import { themeByName } from '../../shared/themes'
 import { AccountMenu, AccountPick, AccountsModal, LoginModal } from './components/Accounts'
+import { CostsModal } from './components/Costs'
 import { ActivityButton } from './components/Activity'
 import { Annotator } from './components/Annotator'
 import { CockpitButton, CockpitPanel } from './components/Cockpit'
@@ -36,6 +37,7 @@ export function App() {
   const [activeTerm, setActiveTerm] = useState<string | null>(null)
   const [maxed, setMaxed] = useState<string | null>(null)
   const [accounts, setAccounts] = useState(false)
+  const [costs, setCosts] = useState(false)
   /** Login aberto (modal com terminal próprio, fora das pastas). */
   const [loginFor, setLoginFor] = useState<Account | 'opencode' | null>(null)
   /** Clique direito numa conta da barra lateral. */
@@ -385,6 +387,7 @@ export function App() {
           onPreferred={a => update(s => ({ ...s, account: a }))}
           onLogin={login}
           onAccounts={() => setAccounts(true)}
+          onCosts={() => setCosts(true)}
           onAccountMenu={(id, x, y) => setAccMenu({ id, x, y })}
           onSyncSkills={() => void window.sc.syncSkills().then(skills => setEnv(e => (e ? { ...e, skills } : e)))}
         />
@@ -492,6 +495,7 @@ export function App() {
         <span className="muted">{project ? `${project.name} · ${act ? (act.agent === 'claude' ? accountLabel(act.account) + (act.model ? ` · ${act.model}` : '') : act.agent) : '-'}` : isMac ? '⌘T nova tarefa · ⌘O pasta' : 'ctrl+shift+t nova tarefa · ctrl+shift+o pasta'}</span>
       </footer>
       <DictateAnywhere lang={state.prefs?.voiceLang ?? 'pt'} />
+      {costs && <CostsModal state={state} update={update} onClose={() => setCosts(false)} />}
       {accounts && <AccountsModal state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccounts(false)} />}
       {accMenu && (
         <AccountMenu {...accMenu} state={state} env={env} update={update} onLogin={login} onRefresh={refreshEnv} onClose={() => setAccMenu(null)} />

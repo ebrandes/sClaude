@@ -62,6 +62,7 @@ export function Sidebar(props: {
   onPreferred: (a: Account) => void
   onLogin: (what: Account | 'opencode') => void
   onAccounts: () => void
+  onCosts: () => void
   /** Clique direito numa conta: entrar com outro usuário, desconectar, remover. */
   onAccountMenu: (id: Account, x: number, y: number) => void
   onSyncSkills: () => void
@@ -378,9 +379,14 @@ export function Sidebar(props: {
 
       <div className="side-label">
         <span>contas</span>
-        <button className="mini" title="Contas: adicionar, remover, apelido, limite de troca" onClick={props.onAccounts}>
-          +
-        </button>
+        <span>
+          <button className="mini" title="Custos: hoje, 7 e 30 dias, por projeto e conta; teto por conversa" onClick={props.onCosts}>
+            $
+          </button>
+          <button className="mini" title="Contas: adicionar, remover, apelido, limite de troca" onClick={props.onAccounts}>
+            +
+          </button>
+        </span>
       </div>
       <div className="accts">
         {(env?.accounts ?? []).map(a => {
@@ -394,7 +400,7 @@ export function Sidebar(props: {
                 e.preventDefault()
                 props.onAccountMenu(a.id, e.clientX, e.clientY)
               }}
-              title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nclique: conta preferida para terminais novos; acima do limite de troca, o terminal novo vai para uma com folga\nclique direito: entrar com outro usuário, desconectar, remover`}>
+              title={`${a.email ?? ''}${dup ? `\nmesmo login da conta ${dup}: dividem o mesmo limite` : ''}\nclique: passa os Claudes abertos (os que estão respondendo, ao terminar) e os novos para esta conta; acima do limite de troca, um terminal novo vai para uma com folga\nclique direito: entrar com outro usuário, desconectar, remover`}>
               <span className="acct-id">{a.id}</span>
               <span className="acct-main">
                 <span className="acct-mail">

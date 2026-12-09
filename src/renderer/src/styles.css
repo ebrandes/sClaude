@@ -297,3 +297,16 @@ button.link.bad { color: var(--bad); }
 .find-bar { position: absolute; top: 6px; right: 14px; z-index: 5; display: flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 8px #0008; }
 .find-bar input { width: 200px; background: transparent; color: inherit; border: 0; outline: 0; padding: 2px 6px; font: inherit; }
 .find-bar button { padding: 0 6px; }
+.modal.costs { width: min(560px, 92vw); }
+.cost-tiles { display: flex; gap: 10px; }
+.cost-tiles > div { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; }
+.cost-tiles b { font-size: 18px; }
+.cost-days { display: flex; align-items: flex-end; gap: 3px; height: 54px; }
+.cost-day { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.cost-day i { display: block; width: 100%; background: var(--accent2); border-radius: 2px 2px 0 0; }
+.cost-cols { display: flex; gap: 16px; }
+.cost-cols > div { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.cost-row { display: flex; justify-content: space-between; gap: 8px; }
+.cost-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cost-budget { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.cost-budget input { width: 110px; }
