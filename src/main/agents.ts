@@ -26,9 +26,8 @@ The skills installed in this environment (the mattpocock/skills set: tdd, diagno
 - If no skill matches, say so in one short line and continue.
 - The skills are refreshed by the sClaude app (git pull, at most once an hour). Never edit them in place.
 
-# sClaude: quality gate and token discipline
-- After any turn that changed code, run the project's own checks before saying it is done: the typecheck, lint and test scripts that exist in package.json (or the equivalent for the stack). If one fails, fix it and run it again; report the real output, never "should work".
-- Before calling a long or multi-step task done, and before a large plan, call the advisor tool once. If the same error appears twice, call it before trying a third fix.
+# sClaude: advisor and token discipline
+- Before a large plan, call the advisor tool once. If the same error appears twice, call it before trying a third fix. (After a long turn the cockpit asks for an advisor review by itself.)
 - Keep tokens low: read only the files you need (search first, then read the relevant range), do not re-read a file you just edited, do not paste large outputs back, and prefer one precise command over several exploratory ones.
 - When the context is large and the conversation changes topic, suggest /compact instead of carrying dead context.
 `

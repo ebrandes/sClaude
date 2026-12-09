@@ -314,6 +314,21 @@ function planCompact(p: PlanIn): { go?: string; plan: string; coldHint?: string 
 /** Mensagens do sClaude para enviar quando o turno atual acabar ("enviar quando terminar"). */
 const queued: string[] = []
 let lastSubmitAt = 0
+
+// ─── Advisor automático: antes de dar uma tarefa longa por encerrada ─────────
+/** Marca na fila uma mensagem do próprio cockpit (não é título de aba nem passa pelo router). */
+const AUTO_MARK = '@@cockpit-auto@@'
+/** Passos do modelo (rodadas de ferramenta) a partir dos quais o turno conta como longo. */
+const LONG_TURN_STEPS = 8
+let AUTO_ADVISOR_OFF = false
+const AUTO_ADVISOR_TEXT =
+  'Revisão automática do cockpit: esse turno foi longo e você não consultou o advisor. Antes de dar a tarefa por encerrada, ' +
+  'chame a ferramenta advisor uma vez, com um resumo curto do que foi feito, do que ficou sem verificar e dos riscos. ' +
+  'Aplique só o que for crítico; se estiver tudo certo, responda em uma linha. Não refaça o trabalho.'
+let turnSteps = 0
+let advisorCallsAtStart = 0
+/** Uma revisão por pedido seu: a mensagem do próprio cockpit não dispara outra. */
+let autoReviewed = false
 /** Sem conexão (o sClaude avisa): a fila espera. Só na memória: o store é de todos os Claudes. */
 let hold = false
 /** Tarefa atual (última mensagem enviada) e fim do último turno: o sClaude usa no título e na atividade. */
@@ -340,6 +355,8 @@ export const register: Register = on => {
     if (typeof savedRouter === 'boolean') await update($, routerOn, () => savedRouter)
     // modelo escolhido à mão no sClaude (!opus, ajuste no modal): o router não troca por mensagem
     if ((await $.env.get('SCLAUDE_ROUTER').catch(() => undefined)) === 'off') await update($, routerOn, () => false)
+    // SCLAUDE_AUTO_ADVISOR=off desliga a revisão automática do advisor em turnos longos
+    AUTO_ADVISOR_OFF = (await $.env.get('SCLAUDE_AUTO_ADVISOR').catch(() => undefined)) === 'off'
     const savedAuto = await $.store.get('cockpit.autoCompactTokens')
     if (typeof savedAuto === 'number') autoAt = savedAuto
     const envAt = Number(await $.env.get('SCLAUDE_SWITCH_AT').catch(() => undefined))
@@ -418,12 +435,17 @@ export const register: Register = on => {
       if (compactPending || plan.go) plan = await decide()
       // fila: uma mensagem por vez, só com o Claude parado (e um respiro para o turno começar) e com conexão
       if (queued.length > 0 && !hold && !compacting && now - lastSubmitAt > 5_000 && !(await isBusy())) {
-        const text = queued.shift() as string
+        const raw = queued.shift() as string
+        const auto = raw.startsWith(AUTO_MARK)
+        const text = auto ? raw.slice(AUTO_MARK.length) : raw
         lastSubmitAt = now
         // o hook prompt.submit não vê o que o próprio plugin envia: classifica aqui
-        await setTask($, text)
-        await routeFor($, text).catch(() => undefined)
-        await $.prompt.submit({ text }).catch(() => queued.unshift(text))
+        // (a revisão automática do advisor não vira título da aba nem muda o router)
+        if (!auto) {
+          await setTask($, text)
+          await routeFor($, text).catch(() => undefined)
+        }
+        await $.prompt.submit({ text }).catch(() => queued.unshift(raw))
       }
       if (!home || !term) return
       const pc = promptCache
@@ -627,6 +649,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     // título da aba: antes do router (que pode levar segundos e volta cedo se desligado)
     if (!e.command && !e.isMeta) {
+      autoReviewed = false
       await setTask($, e.text)
       await routeFor($, e.text)
     }
@@ -638,6 +661,12 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       doneAt = await $.clock.now()
       doneReason = e.reason
+      // turno longo que terminou normal, sem advisor: pede uma revisão antes de dar por encerrado
+      const calls = (await read($, advisor)).calls
+      if (!AUTO_ADVISOR_OFF && !autoReviewed && e.reason === 'answer' && turnSteps >= LONG_TURN_STEPS && calls === advisorCallsAtStart && queued.length === 0) {
+        autoReviewed = true
+        queued.push(AUTO_MARK + AUTO_ADVISOR_TEXT)
+      }
     }
     return next(e)
   })
@@ -647,6 +676,8 @@ export const register: Register = on => {
       const m = await read($, meter)
       await update($, turn, t => ({ ...t, startUsd: m.usd ?? 0 }))
       turnTok = zeroTok()
+      turnSteps = 0
+      advisorCallsAtStart = (await read($, advisor)).calls
     }
     return next(e)
   })
@@ -654,6 +685,7 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     void refreshMeter($)
     if (e.agentId !== undefined) return yield* next(e)
+    turnSteps++
     const r = (await read($, routerOn)) ? await read($, route) : null
     const out = r ? { ...e, model: r.hold?.model ?? r.model, effort: r.hold ? (r.hold.effort ?? e.effort) : r.effort } : e
     await update($, model, () => out.model)
