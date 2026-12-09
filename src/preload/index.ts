@@ -44,6 +44,8 @@ const api = {
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke('folder:pick'),
   /** Abre no navegador padrão (o main só aceita http/https). */
   openUrl: (url: string): Promise<boolean> => ipcRenderer.invoke('url:open', url),
+  /** Abre a pasta do arquivo (ou a pasta) no gerenciador de arquivos; false se não existe neste computador. */
+  revealPath: (p: string): Promise<boolean> => ipcRenderer.invoke('path:reveal', p),
   pathOf: (f: File): string => webUtils.getPathForFile(f),
   setBg: (color: string, symbol?: string): void => ipcRenderer.send('window:bg', color, symbol),
   activity: (): Promise<ActivityItem[]> => ipcRenderer.invoke('activity:list'),

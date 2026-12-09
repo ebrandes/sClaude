@@ -219,6 +219,28 @@ function create(spec: TermSpec): Host {
       if (ev.ctrlKey || ev.metaKey) void window.sc.openUrl(url)
     })
   )
+  // Caminhos de arquivo (C:\..., /Users/..., ~/...): Ctrl/Cmd+clique abre a pasta onde estão
+  term.registerLinkProvider({
+    provideLinks: (y, cb) => {
+      const line = term.buffer.active.getLine(y - 1)?.translateToString(true)
+      if (!line) return cb(undefined)
+      const re = /(?<![\w/:.~-])(?:[A-Za-z]:[\\/]|~[\\/]|\/(?=[\w.-]+\/))[^\s"'<>|*?`]*[^\s"'<>|*?`.,;:)\]]/g
+      const links: import('@xterm/xterm').ILink[] = []
+      for (const m of line.matchAll(re)) {
+        const text = m[0]
+        const x = m.index! + 1
+        links.push({
+          text,
+          range: { start: { x, y }, end: { x: x + text.length - 1, y } },
+          decorations: { underline: true, pointerCursor: true },
+          activate: (ev) => {
+            if (ev.ctrlKey || ev.metaKey) void window.sc.revealPath(text)
+          }
+        })
+      }
+      cb(links.length ? links : undefined)
+    }
+  })
   const search = new SearchAddon()
   term.loadAddon(search)
   // Emojis (✅ ⚠ ❌) ocupam 2 colunas no Claude Code; sem Unicode 11 o xterm conta 1

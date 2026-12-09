@@ -1,5 +1,5 @@
 import { BrowserWindow, Notification, app, dialog, globalShortcut, ipcMain, powerSaveBlocker, shell } from 'electron'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Account, ActivityItem, AppState, CockpitCtl, CockpitState, Environment, NetState, TermEvent, TermSpec, TranscribeOpts } from '../shared/types'
@@ -452,6 +452,18 @@ function ipc(): void {
   })
   // Claude novo: conta preferida, ou outra com folga se a preferida passou do limite semanal
   ipcMain.handle('account:pick', () => pickAccount(state.account, switchAtPref()))
+  // caminho clicado no terminal: abre a pasta com o arquivo selecionado (ou a própria pasta)
+  ipcMain.handle('path:reveal', (_e, raw: string) => {
+    let p = String(raw).replace(/^@/, '')
+    if (p.startsWith('~')) p = join(homedir(), p.slice(1))
+    if (!existsSync(p)) return false
+    log(`mostrar caminho: ${p}`)
+    if (!process.env.SCLAUDE_NO_BROWSER) {
+      if (statSync(p).isDirectory()) void shell.openPath(p)
+      else shell.showItemInFolder(p)
+    }
+    return true
+  })
   // links do terminal e site do projeto: só http/https vão para o navegador padrão
   ipcMain.handle('url:open', (_e, url: string) => {
     let u: URL

@@ -13,7 +13,7 @@ const KEYS: Record<string, Tool> = { a: 'seta', s: 'seta', b: 'caixa', c: 'caixa
 export function Annotator(props: { src: string; onSend: (png: string, note: string) => void; onCancel: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const img = useRef<HTMLImageElement | null>(null)
-  const [tool, setTool] = useState<Tool>('seta')
+  const [tool, setTool] = useState<Tool>('caixa')
   const [color, setColor] = useState(COLORS[0]!)
   const [shapes, setShapes] = useState<Shape[]>([])
   const [draft, setDraft] = useState<Shape | null>(null)
